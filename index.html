@@ -2888,7 +2888,12 @@ The health test result for HDFS_HA_NAMENODE_HEALTH has become bad: NameNode summ
       let isElasticLiveSite = false;
 
       if (category === 'Network') {
-        const siteLine = lines.find(l => !/^sdwan/i.test(l) && !/^date\s*time/i.test(l) && !/^\d{1,2}\/\d{1,2}\/\d{4}/i.test(l)) || lines[0];
+        const isBandwidthLine = (line) => /^(?:sdwan|telkom|vpn|metro|internet|mpls|icon\+?)\s*(?:-\s*)?\d+(?:\.\d+)?\s*(?:kbps|mbps|gbps)\b/i.test(line);
+        const siteLine = lines.find(l =>
+          !isBandwidthLine(l) &&
+          !/^date\s*time/i.test(l) &&
+          !/^\d{1,2}\/\d{1,2}\/\d{4}/i.test(l)
+        ) || lines[0];
 
         if (status === 'OPEN') {
           subject = `Pelaporan Network Monitoring ${siteLine}`;
