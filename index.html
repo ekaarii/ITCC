@@ -1620,13 +1620,29 @@
       box-shadow: 0 4px 12px rgba(234, 88, 12, 0.3);
     }
 
+    .rekap-subtab-btn.unsolved-sub.active {
+      background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%);
+      box-shadow: 0 4px 12px rgba(220, 38, 38, 0.32);
+    }
+
+    .rekap-subtab-btn.solved1d-sub.active {
+      background: linear-gradient(135deg, #059669 0%, #047857 100%);
+      box-shadow: 0 4px 12px rgba(5, 150, 105, 0.32);
+    }
+
     .rekap-kpi-grid {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: repeat(6, minmax(0, 1fr));
       gap: 14px;
     }
 
-    @media (max-width: 960px) {
+    @media (max-width: 1280px) {
+      .rekap-kpi-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 720px) {
       .rekap-kpi-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
       }
@@ -1650,6 +1666,7 @@
     .rekap-kpi-box.warn { border-left-color: #f97316; }
     .rekap-kpi-box.err { border-left-color: #ef4444; }
     .rekap-kpi-box.info { border-left-color: #0284c7; }
+    .rekap-kpi-box.ok { border-left-color: #10b981; }
 
     .rekap-table-wrap {
       width: 100%;
@@ -3355,7 +3372,7 @@ Berikut Report live site preview dengan rincian sebagai berikut :`
           key: 'REKAP_INSIDEN',
           label: 'Rekap Insiden & Top 5',
           value: '📊 40 Kategori',
-          sub: 'Top 5, Lainnya & Audit Monitor',
+          sub: 'Top 5, Lainnya, Audit & Solved >1H',
           badge: 'XLSX & DOCX',
           badgeClass: 'badge-RESOLVED'
         },
@@ -5418,7 +5435,7 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
     let rekapState = {
       loaded: false,
       fileStatusText: 'Pilih 1 atau lebih file ITCC Events dan/atau Simfoni (.xlsx / .xls / .csv)',
-      subTab: 'tab-gabungan', // tab-gabungan, tab-top5, tab-kategori, tab-lainnya, tab-audit
+      subTab: 'tab-gabungan', // tab-gabungan, tab-top5, tab-kategori, tab-lainnya, tab-audit, tab-unsolved1d
       countsMap: rekapInitEmptyCounts(),
       top5: { gabungan: [], event: [], simfoni: [] },
       rekapCat: {
@@ -5428,6 +5445,18 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
       },
       unmatchedRows: [],
       auditRows: [],
+      unsolvedCandidates: [],
+      solvedOver1Day: [],
+      detectedCutoffTs: null,
+      unsolvedRefMode: 'FILE', // FILE, NOW, CUSTOM
+      unsolvedCustomRef: '',
+      filterUnsolvedSource: 'ALL',
+      filterUnsolvedStatus: 'ALL',
+      filterUnsolvedTier: 'ALL',
+      searchUnsolved: '',
+      filterSolvedSource: 'ALL',
+      filterSolvedTier: 'ALL',
+      searchSolved: '',
       searchCatalog: '',
       onlyNonZero: false,
       filterLainnyaSource: 'ALL',
@@ -5652,6 +5681,18 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
       const topSimMap = {};
       const auditRows = [];
       const unmatchedRows = [];
+      const unsolvedCandidates = [];
+      const solvedOver1Day = [];
+      let maxTimestampMs = null;
+
+      const trackTimestamp = (d) => {
+        if (d instanceof Date && !isNaN(d.getTime())) {
+          const ms = d.getTime();
+          if (maxTimestampMs === null || ms > maxTimestampMs) {
+            maxTimestampMs = ms;
+          }
+        }
+      };
 
       for (const ds of datasets) {
         const rows = ds.rows || [];
@@ -5674,27 +5715,65 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
 
         if (headerRowIdx === -1) continue;
 
+        // Check metadata rows above header (e.g., Simfoni "Created on : 08/12/2026 06:58 PM")
+        for (let m = 0; m < headerRowIdx; m++) {
+          const metaLine = (rows[m] || []).map(c => String(c ?? '').trim()).join(' ');
+          const mCreated = metaLine.match(/Created\s+on\s*:\s*([0-9\/\-]+\s+[0-9:]+\s*(?:AM|PM)?)/i);
+          if (mCreated) {
+            trackTimestamp(slaParseTimestamp(mCreated[1]));
+          }
+        }
+
         const header = rows[headerRowIdx].map(c => String(c ?? '').trim().toLowerCase());
-        const idIdx     = header.findIndex(h => h === 'request id' || h === 'incidentno' || h === 'eventid');
-        const alertIdx  = header.findIndex(h => h === 'alert time' || h === 'alertat');
-        const timeIdx   = header.findIndex(h => h.includes('created') || h.includes('reported') || h === 'greenat' || h === 'closedat' || h.includes('date'));
-        const descIdx   = header.findIndex(h => h === 'subject' || h === 'description' || h.includes('monitor') || h.includes('summary'));
-        const assetIdx  = header.findIndex(h => h === 'asset');
-        const catIdx    = header.findIndex(h => h === 'subcategory' || h === 'category' || h.includes('kategori'));
-        const statusIdx = header.findIndex(h => h === 'status');
-        const directIdx = header.findIndex(h => h === 'directincident');
+        const idIdx       = header.findIndex(h => h === 'request id' || h === 'incidentno' || h === 'eventid');
+        const eventIdIdx  = header.findIndex(h => h === 'eventid');
+        const incNoIdx    = header.findIndex(h => h === 'incidentno');
+        const alertIdx    = header.findIndex(h => h === 'alert time' || h === 'alertat');
+        const createdIdx  = header.findIndex(h => h === 'created date' || h === 'reportedat');
+        const greenIdx    = header.findIndex(h => h === 'green time' || h === 'greenat');
+        const resolvedIdx = header.findIndex(h => h === 'resolved date' || h === 'closedat');
+        const timeIdx     = header.findIndex(h => h.includes('created') || h.includes('reported') || h === 'greenat' || h === 'closedat' || h.includes('date'));
+        const descIdx     = header.findIndex(h => h === 'subject' || h === 'description' || h.includes('monitor') || h.includes('summary'));
+        const assetIdx    = header.findIndex(h => h === 'asset');
+        const catIdx      = header.findIndex(h => h === 'subcategory' || h === 'category' || h.includes('kategori'));
+        const statusIdx   = header.findIndex(h => h === 'status');
+        const techIdx     = header.findIndex(h => h === 'technician' || h === 'requester' || h === 'createdby');
+        const directIdx   = header.findIndex(h => h === 'directincident');
+
+        const allDateColIndices = header
+          .map((h, idx) => (h.includes('time') || h.includes('date') || h.endsWith('at')) ? idx : -1)
+          .filter(idx => idx >= 0);
 
         for (let i = headerRowIdx + 1; i < rows.length; i++) {
           const r = rows[i] || [];
           if (r.every(c => String(c ?? '').trim() === '')) continue;
 
-          const stVal = statusIdx >= 0 ? String(r[statusIdx] ?? '').trim().toUpperCase() : '';
+          for (const dCol of allDateColIndices) {
+            trackTimestamp(slaParseTimestamp(r[dCol]));
+          }
+
+          const rawStatus = statusIdx >= 0 ? String(r[statusIdx] ?? '').trim() : '';
+          const stVal = rawStatus.toUpperCase();
           if (stVal === 'CANCELLED' || stVal === 'CANCELED') continue;
 
-          const rawId = idIdx >= 0 ? String(r[idIdx] ?? '').trim() : '';
-          const rawTimeVal = (alertIdx >= 0 && r[alertIdx] !== '' && String(r[alertIdx]).trim() !== '-')
-            ? r[alertIdx]
-            : (timeIdx >= 0 ? r[timeIdx] : '');
+          let rawId = idIdx >= 0 ? String(r[idIdx] ?? '').trim() : '';
+          if (sourceType === 'ITCC Events') {
+            const evId = eventIdIdx >= 0 ? String(r[eventIdIdx] ?? '').trim() : '';
+            const incNo = incNoIdx >= 0 ? String(r[incNoIdx] ?? '').trim().replace(/\.0$/, '') : '';
+            if (evId && incNo) rawId = `${evId} (#${incNo})`;
+            else if (evId) rawId = evId;
+            else if (incNo) rawId = incNo;
+          } else {
+            rawId = rawId.replace(/\.0$/, '');
+          }
+
+          const rawAlertVal   = alertIdx >= 0 ? r[alertIdx] : '';
+          const rawCreatedVal = createdIdx >= 0 ? r[createdIdx] : '';
+          const rawTimeVal = (rawAlertVal !== '' && String(rawAlertVal).trim() !== '-')
+            ? rawAlertVal
+            : (rawCreatedVal !== '' && String(rawCreatedVal).trim() !== '-'
+                ? rawCreatedVal
+                : (timeIdx >= 0 ? r[timeIdx] : ''));
 
           const weekIdx = rekapDetectWeekIndex(rawTimeVal);
           const timeStr = rekapFormatCellTime(rawTimeVal);
@@ -5710,6 +5789,8 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
 
           const analysis = rekapAnalyzeCatalogMatches(matchTxt);
           const mainCat = rekapClassifyMainCategory(matchTxt, catIdx >= 0 ? r[catIdx] : '');
+          const rawCatLabel = catIdx >= 0 && String(r[catIdx] ?? '').trim() ? String(r[catIdx]).trim() : mainCat;
+          const picLabel = techIdx >= 0 && String(r[techIdx] ?? '').trim() ? String(r[techIdx]).trim() : '-';
 
           if (sourceType === 'Simfoni') {
             rekapCat.simfoni[mainCat] += 1;
@@ -5717,6 +5798,72 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
             rekapCat.event[mainCat] += 1;
             const isDirect = directIdx >= 0 && String(r[directIdx] ?? '').trim().toLowerCase() === 'true';
             if (isDirect) rekapCat.direct[mainCat] += 1;
+          }
+
+          // Check solved vs unsolved status
+          const rawResolvedVal = resolvedIdx >= 0 ? String(r[resolvedIdx] ?? '').trim() : '';
+          const rawGreenVal = greenIdx >= 0 ? String(r[greenIdx] ?? '').trim() : '';
+          const hasResolvedDate = rawResolvedVal !== '' && rawResolvedVal !== '-' && rawResolvedVal.toLowerCase() !== 'null';
+          const isSolvedStatus = ['RESOLVED', 'CLOSED', 'SOLVED', 'DONE'].includes(stVal);
+
+          if (!isSolvedStatus && !hasResolvedDate) {
+            const startDate = slaParseTimestamp(rawAlertVal) || slaParseTimestamp(rawCreatedVal) || slaParseTimestamp(rawTimeVal);
+            if (startDate && !isNaN(startDate.getTime())) {
+              unsolvedCandidates.push({
+                source: sourceType,
+                ticketId: rawId || '-',
+                status: rawStatus || 'OPEN',
+                statusUpper: stVal || 'OPEN',
+                startMs: startDate.getTime(),
+                startTimeStr: slaFormatDisplayTs(rawTimeVal, startDate),
+                category: rawCatLabel,
+                pic: picLabel,
+                subject: rawSubj,
+                mappedMonitor: analysis.chosen
+              });
+            }
+          } else {
+            const startDate = slaParseTimestamp(rawAlertVal) || slaParseTimestamp(rawCreatedVal) || slaParseTimestamp(rawTimeVal);
+            const endDate = slaParseTimestamp(rawResolvedVal) || slaParseTimestamp(rawGreenVal);
+            if (startDate && endDate && !isNaN(startDate.getTime()) && !isNaN(endDate.getTime())) {
+              const diffMs = endDate.getTime() - startDate.getTime();
+              const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+              if (diffMs > ONE_DAY_MS) {
+                const dur = rekapFormatAgingText(diffMs);
+                let tier = '1-2D';
+                let tierLabel = '⏱️ 1 – 2 Hari';
+                let tierBadge = 'badge-RESOLVED';
+                if (diffMs > 3 * ONE_DAY_MS) {
+                  tier = '3D+';
+                  tierLabel = '🚨 > 3 Hari';
+                  tierBadge = 'badge-OPEN';
+                } else if (diffMs > 2 * ONE_DAY_MS) {
+                  tier = '2-3D';
+                  tierLabel = '⚠️ 2 – 3 Hari';
+                  tierBadge = 'badge-ESCALATED';
+                }
+                solvedOver1Day.push({
+                  source: sourceType,
+                  ticketId: rawId || '-',
+                  status: rawStatus || (sourceType === 'Simfoni' ? 'Resolved' : 'CLOSED'),
+                  startMs: startDate.getTime(),
+                  endMs: endDate.getTime(),
+                  startTimeStr: slaFormatDisplayTs(rawAlertVal || rawCreatedVal || rawTimeVal, startDate),
+                  endTimeStr: slaFormatDisplayTs(rawResolvedVal || rawGreenVal, endDate),
+                  diffMs,
+                  durationLabel: dur.label,
+                  hoursText: dur.hoursText,
+                  daysFloat: dur.daysFloat,
+                  tier,
+                  tierLabel,
+                  tierBadge,
+                  category: rawCatLabel,
+                  pic: picLabel,
+                  subject: rawSubj,
+                  mappedMonitor: analysis.chosen
+                });
+              }
+            }
           }
 
           if (analysis.statusCount === 0) {
@@ -5765,8 +5912,12 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
         simfoni: toTop5(topSimMap)
       };
       rekapState.rekapCat = rekapCat;
+      solvedOver1Day.sort((a, b) => b.diffMs - a.diffMs);
       rekapState.unmatchedRows = unmatchedRows;
       rekapState.auditRows = auditRows;
+      rekapState.unsolvedCandidates = unsolvedCandidates;
+      rekapState.solvedOver1Day = solvedOver1Day;
+      rekapState.detectedCutoffTs = maxTimestampMs;
       rekapState.fileStatusText = `Dimuat: ${datasets.map(d => d.name).join(' + ')} (${auditRows.length} baris diproses)`;
     }
 
@@ -6129,6 +6280,485 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
       `;
     }
 
+    function rekapGetActiveCutoffMs() {
+      if (rekapState.unsolvedRefMode === 'NOW') {
+        return Date.now();
+      }
+      if (rekapState.unsolvedRefMode === 'CUSTOM' && rekapState.unsolvedCustomRef) {
+        const d = new Date(rekapState.unsolvedCustomRef);
+        if (!isNaN(d.getTime())) return d.getTime();
+      }
+      return rekapState.detectedCutoffTs || Date.now();
+    }
+
+    function rekapFormatAgingText(diffMs) {
+      const totalMins = Math.max(0, Math.floor(diffMs / 60000));
+      const days = Math.floor(totalMins / 1440);
+      const hours = Math.floor((totalMins % 1440) / 60);
+      const mins = totalMins % 60;
+      const totalHours = (diffMs / 3600000).toFixed(1);
+      return {
+        label: `${days} Hari ${String(hours).padStart(2, '0')} Jam ${String(mins).padStart(2, '0')} Menit`,
+        hoursText: `${totalHours} jam`,
+        daysFloat: diffMs / 86400000
+      };
+    }
+
+    function rekapGetUnsolvedOver1DayList() {
+      const cutoffMs = rekapGetActiveCutoffMs();
+      const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+      return (rekapState.unsolvedCandidates || [])
+        .map(item => {
+          const diffMs = cutoffMs - item.startMs;
+          const aging = rekapFormatAgingText(diffMs);
+          let tier = '1-2D';
+          let tierLabel = '⏳ 1 – 2 Hari';
+          let tierBadge = 'badge-WARROOM';
+          if (diffMs > 3 * ONE_DAY_MS) {
+            tier = '3D+';
+            tierLabel = '🚨 > 3 Hari';
+            tierBadge = 'badge-OPEN';
+          } else if (diffMs > 2 * ONE_DAY_MS) {
+            tier = '2-3D';
+            tierLabel = '⚠️ 2 – 3 Hari';
+            tierBadge = 'badge-ESCALATED';
+          }
+          return {
+            ...item,
+            diffMs,
+            agingLabel: aging.label,
+            hoursText: aging.hoursText,
+            tier,
+            tierLabel,
+            tierBadge
+          };
+        })
+        .filter(item => item.diffMs > ONE_DAY_MS)
+        .sort((a, b) => b.diffMs - a.diffMs);
+    }
+
+    function buildRekapUnsolvedRowsData() {
+      const allOver1d = rekapGetUnsolvedOver1DayList();
+      const srcFilter = rekapState.filterUnsolvedSource;
+      const stFilter = rekapState.filterUnsolvedStatus;
+      const tierFilter = rekapState.filterUnsolvedTier;
+      const q = (rekapState.searchUnsolved || '').toLowerCase().trim();
+
+      const filtered = allOver1d.filter(r => {
+        if (srcFilter !== 'ALL' && r.source !== srcFilter) return false;
+        if (stFilter !== 'ALL' && r.statusUpper !== stFilter) return false;
+        if (tierFilter !== 'ALL' && r.tier !== tierFilter) return false;
+        if (q && !(
+          r.ticketId.toLowerCase().includes(q) ||
+          r.subject.toLowerCase().includes(q) ||
+          r.category.toLowerCase().includes(q) ||
+          r.pic.toLowerCase().includes(q) ||
+          r.mappedMonitor.toLowerCase().includes(q)
+        )) return false;
+        return true;
+      });
+
+      const rowsHtml = filtered.length === 0
+        ? `<tr><td colspan="8" class="center" style="color:var(--text-soft); padding:20px;">Tidak ada tiket belum solved &gt; 1 hari untuk filter / waktu acuan ini.</td></tr>`
+        : filtered.map((r, idx) => `
+          <tr class="${r.tier === '3D+' ? 'status-0' : (r.tier === '2-3D' ? 'status-2' : '')}">
+            <td class="center">${idx + 1}</td>
+            <td><span class="badge ${r.source === 'Simfoni' ? 'badge-WARROOM' : 'badge-cat'}">${escapeHtml(r.source)}</span></td>
+            <td><span class="mono-pill">${escapeHtml(r.ticketId)}</span></td>
+            <td class="center"><span class="badge ${r.statusUpper === 'OPEN' ? 'badge-OPEN' : 'badge-ESCALATED'}">${escapeHtml(r.status)}</span></td>
+            <td style="font-family:var(--font-mono); font-size:11.5px; white-space:nowrap;">${escapeHtml(r.startTimeStr)}</td>
+            <td style="white-space:nowrap;">
+              <div style="font-family:var(--font-mono); font-weight:700; font-size:12px; color:var(--open-text);">${escapeHtml(r.agingLabel)}</div>
+              <div style="margin-top:3px;"><span class="badge ${r.tierBadge}">${r.tierLabel}</span> <span style="font-size:11px; color:var(--text-soft);">(${escapeHtml(r.hoursText)})</span></div>
+            </td>
+            <td>
+              <div style="font-weight:700; font-size:12px;">${escapeHtml(r.category)}</div>
+              <div style="font-size:11px; color:var(--text-soft);">PIC: ${escapeHtml(r.pic)}</div>
+            </td>
+            <td>
+              <div style="font-weight:600;">${escapeHtml(r.subject)}</div>
+              ${r.mappedMonitor && r.mappedMonitor !== '-' ? `<div style="font-size:11px; color:var(--text-soft); margin-top:2px;">Monitor: ${escapeHtml(r.mappedMonitor)}</div>` : ''}
+            </td>
+          </tr>
+        `).join('');
+
+      return { totalAll: allOver1d.length, count: filtered.length, rowsHtml, filtered };
+    }
+
+    function updateRekapUnsolvedTable() {
+      const res = buildRekapUnsolvedRowsData();
+      const tbody = document.getElementById('rekapUnsolvedTbody');
+      const countEl = document.getElementById('rekapUnsolvedCount');
+      if (tbody) tbody.innerHTML = res.rowsHtml;
+      if (countEl) countEl.textContent = `Menampilkan ${rekapFmtNum(res.count)} dari ${rekapFmtNum(res.totalAll)} tiket belum solved > 1 hari`;
+    }
+
+    function copyRekapUnsolvedSummary() {
+      const res = buildRekapUnsolvedRowsData();
+      if (res.count === 0) {
+        showToast('Tidak ada tiket belum solved > 1 hari untuk disalin!');
+        return;
+      }
+      const cutoffStr = slaFormatDisplayTs(null, new Date(rekapGetActiveCutoffMs()));
+      const lines = [
+        `*MONITORING TIKET BELUM SOLVED > 1 HARI (ITCC)*`,
+        `Waktu Acuan: ${cutoffStr}`,
+        `Total: ${res.count} Tiket`,
+        ``,
+        ...res.filtered.map((r, i) =>
+          `${i + 1}. [${r.source}] ${r.ticketId} (${r.status}) — *${r.agingLabel}*\n   Alert: ${r.startTimeStr} | PIC: ${r.pic}\n   Issue: ${r.subject}`
+        )
+      ];
+      copyText(lines.join('\n'), `Daftar ${res.count} tiket belum solved > 1 hari berhasil disalin!`);
+    }
+
+    function buildRekapUnsolved1DayHtml() {
+      const res = buildRekapUnsolvedRowsData();
+      const cutoffMs = rekapGetActiveCutoffMs();
+      const cutoffStr = slaFormatDisplayTs(null, new Date(cutoffMs));
+      const detectedStr = rekapState.detectedCutoffTs
+        ? slaFormatDisplayTs(null, new Date(rekapState.detectedCutoffTs))
+        : 'Belum ada data';
+
+      const uniqueStatuses = [...new Set((rekapState.unsolvedCandidates || []).map(x => x.statusUpper))].sort();
+      const defaultCustomVal = rekapState.unsolvedCustomRef || (() => {
+        const d = new Date(cutoffMs);
+        const pad = n => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      })();
+
+      return `
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:14px; padding:12px 14px; background:var(--open-bg); border:1px solid var(--open-border); border-radius:12px;">
+          <div>
+            <strong style="color:var(--open-text); font-size:13.5px;">🚨 MONITORING TIKET BELUM SOLVED LEBIH DARI 1 HARI (&gt; 24 JAM)</strong>
+            <div style="font-size:12px; color:var(--text-main); margin-top:3px;">
+              Menyaring tiket berstatus <strong>Open / Escalated / Belum Resolved</strong> dengan selisih waktu &gt; 24 jam terhadap <strong>Waktu Acuan: ${escapeHtml(cutoffStr)}</strong>
+            </div>
+          </div>
+          <button type="button" class="btn btn-primary" onclick="copyRekapUnsolvedSummary()">📋 Copy Ringkasan (WA / Eskalasi)</button>
+        </div>
+
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px;">
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <select class="select-ctrl" style="width:275px; height:36px; font-size:12.5px;" onchange="rekapState.unsolvedRefMode=this.value; renderRekapInsidenView();">
+              <option value="FILE" ${rekapState.unsolvedRefMode === 'FILE' ? 'selected' : ''}>Acuan: Cut-off File (${escapeHtml(detectedStr)})</option>
+              <option value="NOW" ${rekapState.unsolvedRefMode === 'NOW' ? 'selected' : ''}>Acuan: Waktu Sekarang (Realtime)</option>
+              <option value="CUSTOM" ${rekapState.unsolvedRefMode === 'CUSTOM' ? 'selected' : ''}>Acuan: Custom Tanggal &amp; Jam</option>
+            </select>
+            ${rekapState.unsolvedRefMode === 'CUSTOM' ? `
+              <input
+                type="datetime-local"
+                class="input-ctrl"
+                style="width:210px; height:36px; font-size:12.5px;"
+                value="${escapeHtml(defaultCustomVal)}"
+                onchange="rekapState.unsolvedCustomRef=this.value; renderRekapInsidenView();"
+              />
+            ` : ''}
+            <select class="select-ctrl" style="width:165px; height:36px; font-size:12.5px;" onchange="rekapState.filterUnsolvedSource=this.value; updateRekapUnsolvedTable();">
+              <option value="ALL" ${rekapState.filterUnsolvedSource === 'ALL' ? 'selected' : ''}>Semua Sumber</option>
+              <option value="ITCC Events" ${rekapState.filterUnsolvedSource === 'ITCC Events' ? 'selected' : ''}>ITCC Events</option>
+              <option value="Simfoni" ${rekapState.filterUnsolvedSource === 'Simfoni' ? 'selected' : ''}>Simfoni</option>
+            </select>
+            <select class="select-ctrl" style="width:155px; height:36px; font-size:12.5px;" onchange="rekapState.filterUnsolvedStatus=this.value; updateRekapUnsolvedTable();">
+              <option value="ALL" ${rekapState.filterUnsolvedStatus === 'ALL' ? 'selected' : ''}>Semua Status</option>
+              ${uniqueStatuses.map(st => `<option value="${escapeHtml(st)}" ${rekapState.filterUnsolvedStatus === st ? 'selected' : ''}>${escapeHtml(st)}</option>`).join('')}
+            </select>
+            <select class="select-ctrl" style="width:170px; height:36px; font-size:12.5px;" onchange="rekapState.filterUnsolvedTier=this.value; updateRekapUnsolvedTable();">
+              <option value="ALL" ${rekapState.filterUnsolvedTier === 'ALL' ? 'selected' : ''}>Semua Aging (&gt;1H)</option>
+              <option value="1-2D" ${rekapState.filterUnsolvedTier === '1-2D' ? 'selected' : ''}>⏳ 1 – 2 Hari</option>
+              <option value="2-3D" ${rekapState.filterUnsolvedTier === '2-3D' ? 'selected' : ''}>⚠️ 2 – 3 Hari</option>
+              <option value="3D+" ${rekapState.filterUnsolvedTier === '3D+' ? 'selected' : ''}>🚨 &gt; 3 Hari</option>
+            </select>
+            <input
+              type="text"
+              class="input-ctrl"
+              style="width:230px; height:36px; font-size:12.5px;"
+              placeholder="Cari ID / subject / PIC..."
+              value="${escapeHtml(rekapState.searchUnsolved)}"
+              oninput="rekapState.searchUnsolved=this.value; updateRekapUnsolvedTable();"
+            />
+          </div>
+          <div id="rekapUnsolvedCount" style="font-size:12px; color:var(--text-soft);">Menampilkan ${rekapFmtNum(res.count)} dari ${rekapFmtNum(res.totalAll)} tiket belum solved &gt; 1 hari</div>
+        </div>
+
+        ${rekapState.loaded && res.totalAll === 0 ? `
+          <div style="margin-bottom:12px; padding:10px 14px; background:var(--bg-subtle); border:1px solid var(--border-strong); border-radius:10px; font-size:12px; color:var(--text-muted);">
+            ℹ️ Seluruh tiket yang belum solved pada file ini masih berumur <strong>&le; 24 jam</strong> terhadap waktu acuan <strong>${escapeHtml(cutoffStr)}</strong>. Jika Anda memantau tiket dari tanggal sebelumnya terhadap waktu saat ini, ubah <strong>Acuan</strong> menjadi <em>Waktu Sekarang (Realtime)</em>.
+          </div>
+        ` : ''}
+
+        <div class="rekap-table-wrap">
+          <table class="rekap-table">
+            <thead>
+              <tr>
+                <th style="width:48px;">No</th>
+                <th style="width:115px;">Sumber File</th>
+                <th style="width:155px;">ID Tiket</th>
+                <th style="width:105px;">Status</th>
+                <th style="width:155px;">Waktu Alert / Created</th>
+                <th style="width:205px;">Durasi Belum Solved</th>
+                <th style="width:170px;">Kategori / PIC</th>
+                <th>Subject / Deskripsi Tiket</th>
+              </tr>
+            </thead>
+            <tbody id="rekapUnsolvedTbody">${res.rowsHtml}</tbody>
+          </table>
+        </div>
+      `;
+    }
+
+
+    function rekapComputeSolvedAvgStats(list) {
+      const arr = list || [];
+      const count = arr.length;
+      if (count === 0) {
+        return {
+          count: 0,
+          avgMs: 0,
+          avgLabel: '-',
+          avgHoursText: '0.0 jam',
+          avgDaysText: '0.00 hari',
+          minLabel: '-',
+          minHoursText: '0.0 jam',
+          maxLabel: '-',
+          maxHoursText: '0.0 jam',
+          eventCount: 0,
+          eventAvgLabel: '-',
+          eventAvgHours: '0.0 jam',
+          simfoniCount: 0,
+          simfoniAvgLabel: '-',
+          simfoniAvgHours: '0.0 jam'
+        };
+      }
+
+      const sumMs = arr.reduce((acc, item) => acc + item.diffMs, 0);
+      const avgMs = sumMs / count;
+      const avgFmt = rekapFormatAgingText(avgMs);
+
+      const minMs = Math.min(...arr.map(x => x.diffMs));
+      const maxMs = Math.max(...arr.map(x => x.diffMs));
+      const minFmt = rekapFormatAgingText(minMs);
+      const maxFmt = rekapFormatAgingText(maxMs);
+
+      const evList = arr.filter(x => x.source === 'ITCC Events');
+      const simList = arr.filter(x => x.source === 'Simfoni');
+
+      const evAvgFmt = evList.length > 0
+        ? rekapFormatAgingText(evList.reduce((a, b) => a + b.diffMs, 0) / evList.length)
+        : { label: '-', hoursText: '0.0 jam' };
+      const simAvgFmt = simList.length > 0
+        ? rekapFormatAgingText(simList.reduce((a, b) => a + b.diffMs, 0) / simList.length)
+        : { label: '-', hoursText: '0.0 jam' };
+
+      return {
+        count,
+        avgMs,
+        avgLabel: avgFmt.label,
+        avgHoursText: avgFmt.hoursText,
+        avgDaysText: `${avgFmt.daysFloat.toFixed(2)} hari`,
+        minLabel: minFmt.label,
+        minHoursText: minFmt.hoursText,
+        maxLabel: maxFmt.label,
+        maxHoursText: maxFmt.hoursText,
+        eventCount: evList.length,
+        eventAvgLabel: evAvgFmt.label,
+        eventAvgHours: evAvgFmt.hoursText,
+        simfoniCount: simList.length,
+        simfoniAvgLabel: simAvgFmt.label,
+        simfoniAvgHours: simAvgFmt.hoursText
+      };
+    }
+
+    function buildRekapSolvedRowsData() {
+      const allSolved1d = rekapState.solvedOver1Day || [];
+      const srcFilter = rekapState.filterSolvedSource;
+      const tierFilter = rekapState.filterSolvedTier;
+      const q = (rekapState.searchSolved || '').toLowerCase().trim();
+
+      const filtered = allSolved1d.filter(r => {
+        if (srcFilter !== 'ALL' && r.source !== srcFilter) return false;
+        if (tierFilter !== 'ALL' && r.tier !== tierFilter) return false;
+        if (q && !(
+          r.ticketId.toLowerCase().includes(q) ||
+          r.subject.toLowerCase().includes(q) ||
+          r.category.toLowerCase().includes(q) ||
+          r.pic.toLowerCase().includes(q) ||
+          r.mappedMonitor.toLowerCase().includes(q)
+        )) return false;
+        return true;
+      });
+
+      const stats = rekapComputeSolvedAvgStats(filtered);
+
+      const rowsHtml = filtered.length === 0
+        ? `<tr><td colspan="9" class="center" style="color:var(--text-soft); padding:20px;">Tidak ada tiket solved &gt; 1 hari untuk filter ini.</td></tr>`
+        : filtered.map((r, idx) => `
+          <tr class="${r.tier === '3D+' ? 'status-0' : (r.tier === '2-3D' ? 'status-2' : '')}">
+            <td class="center">${idx + 1}</td>
+            <td><span class="badge ${r.source === 'Simfoni' ? 'badge-WARROOM' : 'badge-cat'}">${escapeHtml(r.source)}</span></td>
+            <td><span class="mono-pill">${escapeHtml(r.ticketId)}</span></td>
+            <td class="center"><span class="badge badge-RESOLVED">${escapeHtml(r.status)}</span></td>
+            <td style="font-family:var(--font-mono); font-size:11.5px; white-space:nowrap;">${escapeHtml(r.startTimeStr)}</td>
+            <td style="font-family:var(--font-mono); font-size:11.5px; white-space:nowrap;">${escapeHtml(r.endTimeStr)}</td>
+            <td style="white-space:nowrap;">
+              <div style="font-family:var(--font-mono); font-weight:700; font-size:12px; color:var(--res-text);">${escapeHtml(r.durationLabel)}</div>
+              <div style="margin-top:3px;"><span class="badge ${r.tierBadge}">${r.tierLabel}</span> <span style="font-size:11px; color:var(--text-soft);">(${escapeHtml(r.hoursText)})</span></div>
+            </td>
+            <td>
+              <div style="font-weight:700; font-size:12px;">${escapeHtml(r.category)}</div>
+              <div style="font-size:11px; color:var(--text-soft);">PIC: ${escapeHtml(r.pic)}</div>
+            </td>
+            <td>
+              <div style="font-weight:600;">${escapeHtml(r.subject)}</div>
+              ${r.mappedMonitor && r.mappedMonitor !== '-' ? `<div style="font-size:11px; color:var(--text-soft); margin-top:2px;">Monitor: ${escapeHtml(r.mappedMonitor)}</div>` : ''}
+            </td>
+          </tr>
+        `).join('');
+
+      return { totalAll: allSolved1d.length, count: filtered.length, rowsHtml, filtered, stats };
+    }
+
+    function updateRekapSolvedTable() {
+      const res = buildRekapSolvedRowsData();
+      const tbody = document.getElementById('rekapSolvedTbody');
+      const countEl = document.getElementById('rekapSolvedCount');
+      const avgSummaryEl = document.getElementById('rekapSolvedAvgStrip');
+      if (tbody) tbody.innerHTML = res.rowsHtml;
+      if (countEl) {
+        countEl.innerHTML = `Menampilkan <strong>${rekapFmtNum(res.count)}</strong> dari <strong>${rekapFmtNum(res.totalAll)}</strong> tiket &bull; Rata-rata: <strong>${escapeHtml(res.stats.avgLabel)}</strong> (${escapeHtml(res.stats.avgHoursText)})`;
+      }
+      if (avgSummaryEl) {
+        avgSummaryEl.innerHTML = buildRekapSolvedAvgCardsHtml(res.stats);
+      }
+    }
+
+    function buildRekapSolvedAvgCardsHtml(stats) {
+      return `
+        <div class="rekap-kpi-box ok">
+          <div class="stat-label">Total Solved &gt; 1 Hari</div>
+          <div class="stat-value" style="color:var(--res-text);">${rekapFmtNum(stats.count)} <span style="font-size:13px; font-weight:600;">Tiket</span></div>
+          <div class="stat-sub">Event: ${rekapFmtNum(stats.eventCount)} &bull; Simfoni: ${rekapFmtNum(stats.simfoniCount)}</div>
+        </div>
+        <div class="rekap-kpi-box info">
+          <div class="stat-label">Rata-rata Waktu Solved</div>
+          <div class="stat-value" style="font-size:18px; line-height:1.3;">${escapeHtml(stats.avgLabel)}</div>
+          <div class="stat-sub">${escapeHtml(stats.avgHoursText)} (${escapeHtml(stats.avgDaysText)})</div>
+        </div>
+        <div class="rekap-kpi-box">
+          <div class="stat-label">Rata-rata per Sumber</div>
+          <div style="font-size:12px; font-weight:700; color:var(--text-main); margin-top:4px;">
+            Event: <span style="font-family:var(--font-mono); color:var(--primary);">${escapeHtml(stats.eventAvgLabel)}</span>
+          </div>
+          <div style="font-size:12px; font-weight:700; color:var(--text-main); margin-top:2px;">
+            Simfoni: <span style="font-family:var(--font-mono); color:var(--war-text);">${escapeHtml(stats.simfoniAvgLabel)}</span>
+          </div>
+        </div>
+        <div class="rekap-kpi-box warn">
+          <div class="stat-label">Rentang Durasi (&gt; 1 Hari)</div>
+          <div style="font-size:11.5px; font-weight:600; color:var(--text-main); margin-top:4px;">
+            Tercepat: <span style="font-family:var(--font-mono);">${escapeHtml(stats.minLabel)}</span>
+          </div>
+          <div style="font-size:11.5px; font-weight:600; color:var(--open-text); margin-top:2px;">
+            Terlama: <span style="font-family:var(--font-mono);">${escapeHtml(stats.maxLabel)}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    function copyRekapSolvedSummary() {
+      const res = buildRekapSolvedRowsData();
+      if (res.count === 0) {
+        showToast('Tidak ada tiket solved > 1 hari untuk disalin!');
+        return;
+      }
+      const lines = [
+        `*REKAP TIKET SOLVED > 1 HARI (ITCC)*`,
+        `Total Tiket: ${res.count} Tiket`,
+        `Rata-rata Waktu Penyelesaian: *${res.stats.avgLabel}* (${res.stats.avgHoursText} / ${res.stats.avgDaysText})`,
+        ...(res.stats.eventCount > 0 ? [`- Rata-rata ITCC Events (${res.stats.eventCount}): ${res.stats.eventAvgLabel} (${res.stats.eventAvgHours})`] : []),
+        ...(res.stats.simfoniCount > 0 ? [`- Rata-rata Simfoni (${res.stats.simfoniCount}): ${res.stats.simfoniAvgLabel} (${res.stats.simfoniAvgHours})`] : []),
+        ``,
+        ...res.filtered.map((r, i) =>
+          `${i + 1}. [${r.source}] ${r.ticketId} (${r.status}) — *${r.durationLabel}* (${r.hoursText})
+   Alert: ${r.startTimeStr} → Solved: ${r.endTimeStr} | PIC: ${r.pic}
+   Issue: ${r.subject}`
+        )
+      ];
+      copyText(lines.join('\n'), `Ringkasan ${res.count} tiket solved > 1 hari + rata-rata waktu disalin!`);
+    }
+
+    function buildRekapSolved1DayHtml() {
+      const res = buildRekapSolvedRowsData();
+
+      return `
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:14px; padding:12px 14px; background:var(--res-bg); border:1px solid var(--res-border); border-radius:12px;">
+          <div>
+            <strong style="color:var(--res-text); font-size:13.5px;">✅ MONITORING TIKET SOLVED LEBIH DARI 1 HARI (&gt; 24 JAM) &amp; RATA-RATA WAKTU</strong>
+            <div style="font-size:12px; color:var(--text-main); margin-top:3px;">
+              Menyaring tiket berstatus <strong>Resolved / Closed</strong> dengan total durasi penyelesaian (<em>Resolved/Closed &minus; Alert/Created</em>) &gt; 24 jam beserta rata-rata waktu penyelesaian.
+            </div>
+          </div>
+          <button type="button" class="btn btn-primary" onclick="copyRekapSolvedSummary()">📋 Copy Ringkasan + Rata-rata (WA)</button>
+        </div>
+
+        <div id="rekapSolvedAvgStrip" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px; margin-bottom:14px;">
+          ${buildRekapSolvedAvgCardsHtml(res.stats)}
+        </div>
+
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px;">
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <select class="select-ctrl" style="width:170px; height:36px; font-size:12.5px;" onchange="rekapState.filterSolvedSource=this.value; updateRekapSolvedTable();">
+              <option value="ALL" ${rekapState.filterSolvedSource === 'ALL' ? 'selected' : ''}>Semua Sumber</option>
+              <option value="ITCC Events" ${rekapState.filterSolvedSource === 'ITCC Events' ? 'selected' : ''}>ITCC Events</option>
+              <option value="Simfoni" ${rekapState.filterSolvedSource === 'Simfoni' ? 'selected' : ''}>Simfoni</option>
+            </select>
+            <select class="select-ctrl" style="width:180px; height:36px; font-size:12.5px;" onchange="rekapState.filterSolvedTier=this.value; updateRekapSolvedTable();">
+              <option value="ALL" ${rekapState.filterSolvedTier === 'ALL' ? 'selected' : ''}>Semua Durasi (&gt;1H)</option>
+              <option value="1-2D" ${rekapState.filterSolvedTier === '1-2D' ? 'selected' : ''}>⏱️ 1 – 2 Hari</option>
+              <option value="2-3D" ${rekapState.filterSolvedTier === '2-3D' ? 'selected' : ''}>⚠️ 2 – 3 Hari</option>
+              <option value="3D+" ${rekapState.filterSolvedTier === '3D+' ? 'selected' : ''}>🚨 &gt; 3 Hari</option>
+            </select>
+            <input
+              type="text"
+              class="input-ctrl"
+              style="width:245px; height:36px; font-size:12.5px;"
+              placeholder="Cari ID / subject / PIC..."
+              value="${escapeHtml(rekapState.searchSolved)}"
+              oninput="rekapState.searchSolved=this.value; updateRekapSolvedTable();"
+            />
+          </div>
+          <div id="rekapSolvedCount" style="font-size:12px; color:var(--text-soft);">
+            Menampilkan <strong>${rekapFmtNum(res.count)}</strong> dari <strong>${rekapFmtNum(res.totalAll)}</strong> tiket &bull; Rata-rata: <strong>${escapeHtml(res.stats.avgLabel)}</strong> (${escapeHtml(res.stats.avgHoursText)})
+          </div>
+        </div>
+
+        ${rekapState.loaded && res.totalAll === 0 ? `
+          <div style="margin-bottom:12px; padding:10px 14px; background:var(--bg-subtle); border:1px solid var(--border-strong); border-radius:10px; font-size:12px; color:var(--text-muted);">
+            ℹ️ Seluruh tiket berstatus <strong>Resolved / Closed</strong> pada file yang dimuat selesai dalam waktu <strong>&le; 24 jam</strong>.
+          </div>
+        ` : ''}
+
+        <div class="rekap-table-wrap">
+          <table class="rekap-table">
+            <thead>
+              <tr>
+                <th style="width:48px;">No</th>
+                <th style="width:115px;">Sumber File</th>
+                <th style="width:155px;">ID Tiket</th>
+                <th style="width:100px;">Status</th>
+                <th style="width:150px;">Waktu Alert / Created</th>
+                <th style="width:150px;">Waktu Solved / Closed</th>
+                <th style="width:205px;">Durasi Penyelesaian</th>
+                <th style="width:165px;">Kategori / PIC</th>
+                <th>Subject / Deskripsi Tiket</th>
+              </tr>
+            </thead>
+            <tbody id="rekapSolvedTbody">${res.rowsHtml}</tbody>
+          </table>
+        </div>
+      `;
+    }
+
     function rekapExportToExcel() {
       if (!rekapState.loaded) {
         showToast('Upload atau muat contoh data terlebih dahulu!');
@@ -6209,6 +6839,57 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
       ws5['!cols'] = [{ wch: 6 }, { wch: 16 }, { wch: 18 }, { wch: 22 }, { wch: 48 }, { wch: 44 }, { wch: 12 }, { wch: 36 }];
       XLSX.utils.book_append_sheet(wb, ws5, 'Audit Hitungan');
 
+      // Sheet 6: Belum Solved > 1 Hari
+      const cutoffStr = slaFormatDisplayTs(null, new Date(rekapGetActiveCutoffMs()));
+      const over1dList = rekapGetUnsolvedOver1DayList();
+      const aoaUnsolved = [['No', 'Sumber File', 'ID Tiket', 'Status', 'Waktu Alert / Created', 'Waktu Acuan', 'Durasi Belum Solved', 'Total Jam', 'Kategori', 'PIC / Technician', 'Subject / Deskripsi']];
+      over1dList.forEach((r, i) => {
+        aoaUnsolved.push([i + 1, r.source, r.ticketId, r.status, r.startTimeStr, cutoffStr, r.agingLabel, r.hoursText, r.category, r.pic, r.subject]);
+      });
+      const ws6 = XLSX.utils.aoa_to_sheet(aoaUnsolved);
+      ws6['!cols'] = [{ wch: 6 }, { wch: 15 }, { wch: 24 }, { wch: 14 }, { wch: 22 }, { wch: 22 }, { wch: 26 }, { wch: 12 }, { wch: 22 }, { wch: 24 }, { wch: 52 }];
+      XLSX.utils.book_append_sheet(wb, ws6, 'Belum Solved > 1 Hari');
+
+      // Sheet 7: Solved > 1 Hari + Rata-rata Waktu
+      const solved1dList = rekapState.solvedOver1Day || [];
+      const solvedStats = rekapComputeSolvedAvgStats(solved1dList);
+      const aoaSolved = [['No', 'Sumber File', 'ID Tiket', 'Status', 'Waktu Alert / Created', 'Waktu Solved / Closed', 'Durasi Penyelesaian', 'Total Jam', 'Total Hari', 'Kategori', 'PIC / Technician', 'Subject / Deskripsi']];
+      solved1dList.forEach((r, i) => {
+        aoaSolved.push([
+          i + 1,
+          r.source,
+          r.ticketId,
+          r.status,
+          r.startTimeStr,
+          r.endTimeStr,
+          r.durationLabel,
+          Number((r.diffMs / 3600000).toFixed(2)),
+          Number(r.daysFloat.toFixed(2)),
+          r.category,
+          r.pic,
+          r.subject
+        ]);
+      });
+      if (solved1dList.length > 0) {
+        aoaSolved.push([
+          '',
+          '',
+          '',
+          '',
+          '',
+          'RATA-RATA WAKTU SOLVED',
+          solvedStats.avgLabel,
+          Number((solvedStats.avgMs / 3600000).toFixed(2)),
+          Number((solvedStats.avgMs / 86400000).toFixed(2)),
+          '',
+          '',
+          `Total ${solvedStats.count} tiket solved > 1 hari`
+        ]);
+      }
+      const ws7 = XLSX.utils.aoa_to_sheet(aoaSolved);
+      ws7['!cols'] = [{ wch: 6 }, { wch: 15 }, { wch: 24 }, { wch: 12 }, { wch: 22 }, { wch: 22 }, { wch: 26 }, { wch: 13 }, { wch: 13 }, { wch: 22 }, { wch: 24 }, { wch: 52 }];
+      XLSX.utils.book_append_sheet(wb, ws7, 'Solved > 1 Hari');
+
       XLSX.writeFile(wb, 'Rekap_Insiden_ITCC_40_Kategori.xlsx');
       showToast('File Excel (.xlsx) Rekap Insiden berhasil diunduh!');
     }
@@ -6223,6 +6904,10 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
       const d = rekapState.rekapCat.direct;
       const e = rekapState.rekapCat.event;
       const s = rekapState.rekapCat.simfoni;
+      const over1dList = rekapGetUnsolvedOver1DayList();
+      const cutoffStr = slaFormatDisplayTs(null, new Date(rekapGetActiveCutoffMs()));
+      const solved1dList = rekapState.solvedOver1Day || [];
+      const solvedStats = rekapComputeSolvedAvgStats(solved1dList);
 
       const docHtml = `
         <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
@@ -6294,6 +6979,52 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
               `).join('')}
             </tbody>
           </table>
+
+          <h2>5. Tiket Belum Solved Lebih Dari 1 Hari (Acuan: ${escapeHtml(cutoffStr)})</h2>
+          <table>
+            <thead><tr><th>No</th><th>Sumber</th><th>ID Tiket</th><th>Status</th><th>Waktu Alert</th><th>Durasi Belum Solved</th><th>PIC</th><th>Subject</th></tr></thead>
+            <tbody>
+              ${over1dList.length === 0
+                ? `<tr><td colspan="8">Tidak ada tiket belum solved &gt; 1 hari.</td></tr>`
+                : over1dList.map((r, i) => `
+                  <tr>
+                    <td>${i + 1}</td>
+                    <td>${escapeHtml(r.source)}</td>
+                    <td>${escapeHtml(r.ticketId)}</td>
+                    <td>${escapeHtml(r.status)}</td>
+                    <td>${escapeHtml(r.startTimeStr)}</td>
+                    <td>${escapeHtml(r.agingLabel)} (${escapeHtml(r.hoursText)})</td>
+                    <td>${escapeHtml(r.pic)}</td>
+                    <td>${escapeHtml(r.subject)}</td>
+                  </tr>
+                `).join('')
+              }
+            </tbody>
+          </table>
+
+          <h2>6. Tiket Solved Lebih Dari 1 Hari (&gt; 24 Jam)</h2>
+          <p><strong>Total Tiket Solved &gt; 1 Hari:</strong> ${rekapFmtNum(solvedStats.count)} Tiket &bull; <strong>Rata-rata Waktu Penyelesaian:</strong> ${escapeHtml(solvedStats.avgLabel)} (${escapeHtml(solvedStats.avgHoursText)} / ${escapeHtml(solvedStats.avgDaysText)})</p>
+          <table>
+            <thead><tr><th>No</th><th>Sumber</th><th>ID Tiket</th><th>Status</th><th>Waktu Alert</th><th>Waktu Solved</th><th>Durasi Penyelesaian</th><th>PIC</th><th>Subject</th></tr></thead>
+            <tbody>
+              ${solved1dList.length === 0
+                ? `<tr><td colspan="9">Tidak ada tiket solved &gt; 1 hari.</td></tr>`
+                : solved1dList.map((r, i) => `
+                  <tr>
+                    <td>${i + 1}</td>
+                    <td>${escapeHtml(r.source)}</td>
+                    <td>${escapeHtml(r.ticketId)}</td>
+                    <td>${escapeHtml(r.status)}</td>
+                    <td>${escapeHtml(r.startTimeStr)}</td>
+                    <td>${escapeHtml(r.endTimeStr)}</td>
+                    <td>${escapeHtml(r.durationLabel)} (${escapeHtml(r.hoursText)})</td>
+                    <td>${escapeHtml(r.pic)}</td>
+                    <td>${escapeHtml(r.subject)}</td>
+                  </tr>
+                `).join('')
+              }
+            </tbody>
+          </table>
         </body>
         </html>
       `;
@@ -6315,6 +7046,8 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
       const mappedCount = rekapState.auditRows.filter(r => r.statusCount >= 1).length;
       const multiCount = rekapState.auditRows.filter(r => r.statusCount >= 2).length;
       const unmappedCount = rekapState.unmatchedRows.length;
+      const over1DayCount = rekapGetUnsolvedOver1DayList().length;
+      const solved1dStats = rekapComputeSolvedAvgStats(rekapState.solvedOver1Day);
 
       let activeTabContent = '';
       if (rekapState.subTab === 'tab-gabungan') {
@@ -6356,6 +7089,10 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
         activeTabContent = buildRekapKategoriHtml();
       } else if (rekapState.subTab === 'tab-lainnya') {
         activeTabContent = buildRekapLainnyaHtml();
+      } else if (rekapState.subTab === 'tab-unsolved1d') {
+        activeTabContent = buildRekapUnsolved1DayHtml();
+      } else if (rekapState.subTab === 'tab-solved1d') {
+        activeTabContent = buildRekapSolved1DayHtml();
       } else {
         activeTabContent = buildRekapAuditHtml();
       }
@@ -6389,31 +7126,41 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
                   ${escapeHtml(rekapState.fileStatusText)}
                 </div>
                 <div style="font-size:12px; color:var(--text-soft); margin-top:4px;">
-                  Bisa pilih sekaligus file <strong>ITCC Events</strong> dan <strong>Simfoni</strong> untuk menggabungkan hitungan Minggu 1–4, Top 5, Lainnya &amp; Audit Monitor
+                  Bisa pilih sekaligus file <strong>ITCC Events</strong> dan <strong>Simfoni</strong> untuk menggabungkan hitungan Minggu 1–4, Top 5, Lainnya, Audit Monitor &amp; Tiket Belum Solved &gt; 1 Hari
                 </div>
               </div>
 
               <!-- KPI SUMMARY BOXES -->
               <div class="rekap-kpi-grid">
-                <div class="rekap-kpi-box info">
+                <div class="rekap-kpi-box info" style="cursor:pointer;" onclick="setRekapSubTab('tab-gabungan')">
                   <div class="stat-label">Total Tiket Diproses</div>
                   <div class="stat-value">${rekapFmtNum(totalProcessed)}</div>
                   <div class="stat-sub">Gabungan Event &amp; Simfoni</div>
                 </div>
-                <div class="rekap-kpi-box">
+                <div class="rekap-kpi-box" style="cursor:pointer;" onclick="setRekapSubTab('tab-gabungan')">
                   <div class="stat-label">Terpetakan Katalog</div>
                   <div class="stat-value">${rekapFmtNum(mappedCount)}</div>
                   <div class="stat-sub">Sesuai 40 Kategori Standar</div>
                 </div>
-                <div class="rekap-kpi-box warn">
+                <div class="rekap-kpi-box warn" style="cursor:pointer;" onclick="setRekapSubTab('tab-lainnya')">
                   <div class="stat-label">Menu Lainnya (0 Match)</div>
                   <div class="stat-value">${rekapFmtNum(unmappedCount)}</div>
                   <div class="stat-sub">Perlu tinjauan / di luar format</div>
                 </div>
-                <div class="rekap-kpi-box err">
+                <div class="rekap-kpi-box err" style="cursor:pointer;" onclick="setRekapSubTab('tab-audit')">
                   <div class="stat-label">Cocok Ganda (2+ Item)</div>
                   <div class="stat-value">${rekapFmtNum(multiCount)}</div>
                   <div class="stat-sub">Terhitung pada lebih dari 1 item</div>
+                </div>
+                <div class="rekap-kpi-box err" style="cursor:pointer;" onclick="setRekapSubTab('tab-unsolved1d')">
+                  <div class="stat-label">Belum Solved &gt; 1 Hari</div>
+                  <div class="stat-value" style="color:var(--open-text);">${rekapFmtNum(over1DayCount)}</div>
+                  <div class="stat-sub">Open / Escalated &gt; 24 Jam</div>
+                </div>
+                <div class="rekap-kpi-box ok" style="cursor:pointer;" onclick="setRekapSubTab('tab-solved1d')">
+                  <div class="stat-label">Solved &gt; 1 Hari</div>
+                  <div class="stat-value" style="color:var(--res-text);">${rekapFmtNum(solved1dStats.count)}</div>
+                  <div class="stat-sub" title="${escapeHtml(solved1dStats.avgLabel)}">Avg: ${solved1dStats.count > 0 ? escapeHtml(solved1dStats.avgHoursText) : '-'}</div>
                 </div>
               </div>
             </div>
@@ -6437,6 +7184,12 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
                 </button>
                 <button type="button" class="rekap-subtab-btn ${rekapState.subTab === 'tab-audit' ? 'active' : ''}" onclick="setRekapSubTab('tab-audit')">
                   5. Monitor Hitungan (Audit)
+                </button>
+                <button type="button" class="rekap-subtab-btn unsolved-sub ${rekapState.subTab === 'tab-unsolved1d' ? 'active' : ''}" onclick="setRekapSubTab('tab-unsolved1d')">
+                  6. Belum Solved &gt; 1 Hari (${rekapFmtNum(over1DayCount)})
+                </button>
+                <button type="button" class="rekap-subtab-btn solved1d-sub ${rekapState.subTab === 'tab-solved1d' ? 'active' : ''}" onclick="setRekapSubTab('tab-solved1d')">
+                  7. Solved &gt; 1 Hari (${rekapFmtNum(solved1dStats.count)})
                 </button>
               </div>
             </div>
