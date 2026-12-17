@@ -3369,6 +3369,14 @@ Berikut Report live site preview dengan rincian sebagai berikut :`
           badgeClass: 'badge-WARROOM'
         },
         {
+          key: 'KPI_VENDOR',
+          label: 'KPI SLA Vendor',
+          value: '🎯 Target 95%',
+          sub: 'Reporting ≤4m & Response ≤13m per Bulan',
+          badge: 'CSV → XLSX',
+          badgeClass: 'badge-RESOLVED'
+        },
+        {
           key: 'REKAP_INSIDEN',
           label: 'Rekap Insiden & Top 5',
           value: '📊 40 Kategori',
@@ -3416,6 +3424,7 @@ Berikut Report live site preview dengan rincian sebagai berikut :`
         { key: 'RESOLVED', label: '🟢 RESOLVED', count: counts.RESOLVED },
         { key: 'WARROOM', label: '💬 WARROOM (WAG)', count: counts.WARROOM },
         { key: 'SLA_CALC', label: '⏱️ Kalkulator SLA', count: null },
+        { key: 'KPI_VENDOR', label: '🎯 KPI SLA Vendor' },
         { key: 'REKAP_INSIDEN', label: '📊 Rekap Insiden & Top 5', count: null },
         { key: 'ACCOUNTS', label: '🔐 Akun & Kredensial', count: counts.ACCOUNTS }
       ];
@@ -4033,6 +4042,74 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
       document.getElementById('mainContent').innerHTML = html;
     }
 
+    /* ===== KPI SLA VENDOR (aturan sama dengan script GSheet) ===== */
+    const kpiState={sim:'',itcc:'',month:'',res:null,notes:{},meta:{vendor:'',by:'',date:''}};
+    try{const s=JSON.parse(localStorage.getItem('kpiVendorNotes')||'{}');Object.assign(kpiState.notes,s.notes);Object.assign(kpiState.meta,s.meta);}catch(e){}
+    function kpiSave(){try{localStorage.setItem('kpiVendorNotes',JSON.stringify({notes:kpiState.notes,meta:kpiState.meta}));}catch(e){}}
+    function kpiCsv(t){const wb=XLSX.read(String(t).replace(/^\uFEFF/,''),{type:'string',raw:true});return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:false,defval:''});}
+    function kpiObjects(t,req,label){const rows=kpiCsv(t);for(let h=0;h<Math.min(rows.length,30);h++){const hd=rows[h].map(c=>String(c).trim());if(!req.every(k=>hd.includes(k)))continue;return rows.slice(h+1).filter(r=>r.some(c=>String(c).trim())).map(r=>Object.fromEntries(hd.map((k,j)=>[k,String(r[j]??'').trim()])));}throw new Error('CSV '+label+' tidak dikenali. Kolom wajib: '+req.join(', '));}
+    function kpiWhen(v){const s=String(v??'').trim();if(!s||/^(not assigned|-|n\/a|null)$/i.test(s))return null;
+      let m=s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})(?:[ T,]+(\d{1,2})[:.](\d\d)(?:[:.](\d\d))?\s*([AaPp][Mm])?)?$/);
+      if(m){let h=+(m[4]||0);const ap=(m[7]||'').toUpperCase();if(ap==='PM'&&h<12)h+=12;if(ap==='AM'&&h===12)h=0;const d=new Date(+m[3],m[2]-1,+m[1],h,+(m[5]||0),+(m[6]||0));return d.getDate()===+m[1]&&d.getMonth()===m[2]-1?d:null;}
+      const d=new Date(s.replace(/\s*\(.*\)$/,'').replace(/^(\d{4}-\d\d-\d\d) /,'$1T'));return isNaN(d)?null:d;}
+    const kpiMin=(a,b)=>a&&b?Math.round((b-a)/6)/10000:null;
+    const kpiKey=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+    function kpiItcc(o){return{source:'ITCC',eventId:o.EventId,incidentNo:o.IncidentNo,status:String(o.Status).toUpperCase(),asset:[o.Asset,o.Category].filter(Boolean).join(' / '),subject:o.Description||'',A:kpiWhen(o.AlertAt),B:kpiWhen(o.ReportedAt),C:kpiWhen(o.EscalatedAt),D:kpiWhen(o.GreenAt),E:kpiWhen(o.ClosedAt)};}
+    function kpiSim(o){const c=kpiWhen(o['Created Time']),r=kpiWhen(o['Resolved Time']);return{source:'SIMFONI',eventId:'',incidentNo:o['Request ID'],status:/cancel/i.test(o['Request Status']||'')?'CANCELLED':r?'CLOSED':'OPEN',asset:[o['Affected Site'],o.Subcategory].filter(x=>x&&x!=='Not Assigned').join(' / '),subject:o.Subject||'',A:kpiWhen(o['Alert Time']),B:c,C:c,D:kpiWhen(o['Green Time']),E:r};}
+    function kpiEval(r,key){const{A,B,C,D,E}=r,[y,mo]=key.split('-').map(Number),start=new Date(y,mo-1,1),end=new Date(y,mo,1),cut=new Date(y,mo-1,6);
+      r.jalur=r.source==='SIMFONI'?'Incident (SIMFONI)':!C?'Event':(B&&Math.abs(C-B)<60000?'Incident':'Event→Incident');
+      r.periode=!A?'Tanpa Alert':A>=start&&A<end?'Periode ini':A<start?'Sebelumnya':'Sesudahnya';
+      const S=B?(C||B):null;r.log=kpiMin(A,B);r.esc=B?(C?kpiMin(B,C):0):null;r.conf=S&&D&&E?kpiMin(D>S?D:S,E):null;
+      r.resp=r.log!==null&&r.conf!==null?r.log+r.esc+r.conf:null;
+      const le=r.log!==null&&r.esc!==null?r.log+r.esc:null,closed=r.status==='CLOSED',judge=()=>r.resp!==null&&r.resp<=13?'Met':'Missed';
+      r.rep=r.status==='CANCELLED'?'Dibatalkan':!A?'Missed':r.periode!=='Periode ini'?'Periode lain':r.log!==null&&r.log<=4?'Met':'Missed';
+      if(r.status==='CANCELLED')r.res='Dibatalkan';else if(!A)r.res='Missed';else if(r.periode==='Sesudahnya')r.res='Periode lain';
+      else if(r.periode==='Sebelumnya')r.res=le!==null&&le>13?'Periode lain':!closed?'Carry over':E&&E<cut?'Periode lain':judge();
+      else r.res=closed?judge():le!==null&&le>13?'Missed':'Carry over';
+      const c=[];if(!r.status)c.push('Status kosong');if(!A)c.push('Alert At kosong');if(!B)c.push('Reported/Created At kosong');if(A&&B&&B<A)c.push('Reported At sebelum Alert At');if(A&&D&&D<A)c.push('Green At sebelum Alert At');if(closed&&!D)c.push('CLOSED tanpa Green At');if(closed&&!E)c.push('CLOSED tanpa Closed At');if(r.source==='ITCC'&&C&&!r.incidentNo)c.push('Dieskalasi tanpa Incident No');if(r.noSim)c.push('Incident No tidak ada di SIMFONI');if(r.simGreen&&D&&Math.abs(D-r.simGreen)>300000)c.push('Green At beda >5 mnt dengan SIMFONI');r.checks=c.join('; ');return r;}
+    function kpiCompute(){const it=kpiState.itcc?kpiObjects(kpiState.itcc,['EventId','ReportedAt','AlertAt','Status','IncidentNo','EscalatedAt','GreenAt','ClosedAt'],'Event Management').map(kpiItcc):[];
+      const sim=kpiState.sim?kpiObjects(kpiState.sim,['Request ID','Created Time','Alert Time','Green Time','Resolved Time'],'SIMFONI').map(kpiSim):[];
+      const byInc={},have=new Set(it.map(r=>r.incidentNo));sim.forEach(s=>byInc[s.incidentNo]=byInc[s.incidentNo]||s);
+      it.forEach(r=>{const s=r.incidentNo&&byInc[r.incidentNo];if(s){r.simGreen=s.D;r.D=r.D||s.D;}else r.noSim=!!(r.incidentNo&&sim.length);});
+      const all=it.concat(sim.filter(s=>s.incidentNo&&!have.has(s.incidentNo)));
+      const count={};all.forEach(r=>{if(r.A)count[kpiKey(r.A)]=(count[kpiKey(r.A)]||0)+1;});
+      const months=Object.keys(count).sort();if(!months.length)throw new Error('Tidak ada Alert At yang terbaca.');
+      if(!months.includes(kpiState.month))kpiState.month=[...months].sort((a,b)=>count[b]-count[a])[0];
+      const ok=['Met','Missed','Carry over'];
+      const rows=all.map(r=>kpiEval(r,kpiState.month)).filter(r=>ok.includes(r.rep)||ok.includes(r.res)||r.periode==='Periode ini').sort((a,b)=>(a.A||a.B||0)-(b.A||b.B||0));
+      kpiState.res={rows,months};}
+    function kpiTally(rows,f){const met=rows.filter(r=>r[f]==='Met').length,miss=rows.filter(r=>r[f]==='Missed').length,n=met+miss;return{n,met,miss,pct:n?(Math.floor(met/n*10000+1e-9)/100).toFixed(2)+'%':'-',status:!n?'-':met/n>=0.95?'Comply':'Not Comply'};}
+    const kpiDur=m=>{if(m===null)return'';const t=Math.round(Math.abs(m)*60);return(m<0?'-':'')+Math.floor(t/3600)+':'+String(Math.floor(t/60)%60).padStart(2,'0')+':'+String(t%60).padStart(2,'0');};
+    const kpiDt=d=>d?d.toLocaleString('id-ID'):'';
+    const kpiFail=r=>[r.rep==='Missed'?'Reporting':'',r.res==='Missed'?'Response':''].filter(Boolean).join(' + ');
+    function kpiTables(){const rows=kpiState.res.rows,sum=[['KPI','Batas','Dinilai','Met','Missed','Compliance','Status']];
+      [['SLA Reporting','0:04:00','rep'],['SLA Response','0:13:00','res']].forEach(([n,l,f])=>{const t=kpiTally(rows,f);sum.push([n,l,t.n,t.met,t.miss,t.pct,t.status]);});
+      const path=[['Jalur','Baris','Reporting Met','Reporting Dinilai','Reporting %','Response Met','Response Dinilai','Response %']];
+      ['Event','Event→Incident','Incident','Incident (SIMFONI)'].forEach(j=>{const x=rows.filter(r=>r.jalur===j),a=kpiTally(x,'rep'),b=kpiTally(x,'res');path.push([j,x.filter(r=>r.periode==='Periode ini').length,a.met,a.n,a.pct,b.met,b.n,b.pct]);});
+      return{sum,path};}
+    const kpiHead=['Event ID','Incident No','Sumber','Jalur','Status','Alert At','Reported At','Escalated At','Green At','Closed At','1 Log','2 Escalate','4 Confirm','Response Time','Status Reporting','Status Response','Asset / Kategori','Deskripsi','Cek data'];
+    const kpiLine=r=>[r.eventId,r.incidentNo,r.source,r.jalur,r.status,kpiDt(r.A),kpiDt(r.B),kpiDt(r.C),kpiDt(r.D),kpiDt(r.E),kpiDur(r.log),kpiDur(r.esc),kpiDur(r.conf),kpiDur(r.resp),r.rep,r.res,r.asset,r.subject,r.checks];
+    function kpiExport(){const wb=XLSX.utils.book_new(),t=kpiTables(),rows=kpiState.res.rows,m=kpiState.meta,add=(n,a)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(a),n);
+      const missed=rows.filter(kpiFail),list=a=>[[...kpiHead,'KPI tidak Met','Penyebab','Tindakan perbaikan'],...a.map(r=>{const n=kpiState.notes[r.eventId||r.incidentNo]||[];return[...kpiLine(r),kpiFail(r),n[0]||'',n[1]||''];})];
+      add('Rekap',[['Laporan KPI SLA Vendor ITCC'],['Periode',kpiState.month],['Nama vendor',m.vendor],['Disusun oleh',m.by],['Tanggal laporan',m.date],[],...t.sum,[],...t.path]);
+      add('Event Tidak Met',list(missed.filter(r=>r.jalur==='Event')));add('Incident Tidak Met',list(missed.filter(r=>r.jalur!=='Event')));
+      add('Cek Data',[kpiHead,...rows.filter(r=>r.checks).map(kpiLine)]);add('Data',[kpiHead,...rows.map(kpiLine)]);
+      XLSX.writeFile(wb,'KPI_SLA_Vendor_'+kpiState.month+'.xlsx');}
+    function kpiLoad(k,input){const f=input.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{kpiState[k]=rd.result;kpiState[k+'Name']=f.name;kpiRun();};rd.readAsText(f);}
+    function kpiRun(){try{kpiCompute();}catch(e){kpiState.res=null;showToast(e.message);}renderKpiView();}
+    function kpiNote(i,j,v){const r=kpiState.missed[i],k=r.eventId||r.incidentNo;(kpiState.notes[k]=kpiState.notes[k]||['',''])[j]=v;kpiSave();}
+    function renderKpiView(){const e=escapeHtml,table=a=>`<div class="rekap-table-wrap"><table class="rekap-table"><thead><tr>${a[0].map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${a.slice(1).map(r=>`<tr>${r.map(c=>`<td>${e(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+      const file=(k,l)=>`<label><strong>${l}</strong><br><input type="file" accept=".csv" onchange="kpiLoad('${k}',this)"><br><small>${e(kpiState[k+'Name']||'Belum ada file')}</small></label>`;
+      let out='';if(kpiState.res){const t=kpiTables(),missed=kpiState.res.rows.filter(kpiFail);kpiState.missed=missed;
+        const inp=(k,l)=>`<input class="input-ctrl" placeholder="${l}" value="${e(kpiState.meta[k])}" onchange="kpiState.meta.${k}=this.value;kpiSave()">`;
+        out=`<div style="display:flex;flex-wrap:wrap;gap:8px">${inp('vendor','Nama vendor')}${inp('by','Disusun oleh')}${inp('date','Tanggal laporan')}<button class="btn btn-excel" onclick="kpiExport()">📗 Download Excel</button></div>
+        <h3>Ringkasan Compliance (target 95%)</h3>${table(t.sum)}<h3>Rincian per Jalur</h3>${table(t.path)}
+        <h3>Tidak Met (${missed.length})${missed.length>200?' · 200 pertama, lengkapnya di Excel':''}</h3>
+        <div class="rekap-table-wrap"><table class="rekap-table"><thead><tr><th>Event / Incident</th><th>KPI</th><th>1 Log</th><th>Response</th><th>Penyebab</th><th>Tindakan perbaikan</th></tr></thead><tbody>${missed.slice(0,200).map((r,i)=>{const n=kpiState.notes[r.eventId||r.incidentNo]||[];return`<tr><td>${e(r.eventId||r.incidentNo)}<br><small>${e(r.asset)}</small></td><td>${kpiFail(r)}</td><td>${kpiDur(r.log)}</td><td>${kpiDur(r.resp)}</td>${[0,1].map(j=>`<td><input class="input-ctrl" value="${e(n[j]||'')}" onchange="kpiNote(${i},${j},this.value)"></td>`).join('')}</tr>`;}).join('')}</tbody></table></div>`;}
+      document.getElementById('mainContent').innerHTML=`<div class="panel-card"><div class="panel-header"><h2>🎯 Perhitungan KPI SLA Vendor</h2></div><div class="panel-body" style="display:flex;flex-direction:column;gap:14px">
+        <div style="display:flex;flex-wrap:wrap;gap:24px">${file('sim','CSV SIMFONI')}${file('itcc','CSV Event Management')}${kpiState.res?`<label><strong>Bulan laporan</strong><br><select class="select-ctrl" onchange="kpiState.month=this.value;kpiRun()">${kpiState.res.months.map(m=>`<option ${m===kpiState.month?'selected':''}>${m}</option>`).join('')}</select></label>`:''}</div>
+        <small>Ambil export Event Management mulai tanggal 1 bulan sebelumnya agar carry over ikut dinilai.</small>${out}</div></div>`;}
+
     function render() {
       renderStats();
       renderTabs();
@@ -4042,6 +4119,8 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
         renderSlaCalculatorView();
       } else if (currentTab === 'REKAP_INSIDEN') {
         renderRekapInsidenView();
+      } else if (currentTab === 'KPI_VENDOR') {
+        renderKpiView();
       } else if (currentTab === 'ACCOUNTS') {
         renderAccountsView();
       } else {
