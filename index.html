@@ -1376,6 +1376,7 @@
     }
   </style>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
   <style>
     /* SLA Calculator Integrated Styles */
     @media (min-width: 1321px) {
@@ -3384,6 +3385,14 @@ Berikut Report live site preview dengan rincian sebagai berikut :`
           badgeClass: 'badge-RESOLVED'
         },
         {
+          key: 'ABSEN_BUAT',
+          label: 'Buat Absensi',
+          value: '📝 Karyawan & PKWT',
+          sub: 'Input absensi sebulan, download Excel',
+          badge: 'XLSX',
+          badgeClass: 'badge-OPEN'
+        },
+        {
           key: 'ABSENSI',
           label: 'Rekap Absensi',
           value: '🗓️ KPI EOS',
@@ -3441,6 +3450,7 @@ Berikut Report live site preview dengan rincian sebagai berikut :`
         { key: 'SLA_CALC', label: '⏱️ Kalkulator SLA', count: null },
         { key: 'KPI_VENDOR', label: '🎯 KPI SLA Vendor' },
         { key: 'ABSENSI', label: '🗓️ Rekap Absensi', count: null },
+        { key: 'ABSEN_BUAT', label: '📝 Buat Absensi', count: null },
         { key: 'REKAP_INSIDEN', label: '📊 Rekap Insiden & Top 5', count: null },
         { key: 'ACCOUNTS', label: '🔐 Akun & Kredensial', count: counts.ACCOUNTS }
       ];
@@ -4134,6 +4144,68 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
       document.getElementById('mainContent').innerHTML='<div class="panel-card"><iframe title="Rekap Absensi & KPI EOS" src="'+absensiUrl+'" style="width:100%;height:85vh;border:0;border-radius:12px;background:#fff"></iframe></div>';
     }
 
+    /* ===== BUAT ABSENSI BULANAN (Karyawan & PKWT) → Excel ===== */
+    const ABS_HARI=['Minggu','Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'],ABS_BLN=['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+    const _n=new Date(),_p=n=>String(n).padStart(2,'0'),_iso=d=>d.getFullYear()+'-'+_p(d.getMonth()+1)+'-'+_p(d.getDate());
+    const absen={type:'KARYAWAN',nama:'',bulan:_n.getFullYear()+'-'+_p(_n.getMonth()+1),jabatan:'PKWT',start:_iso(new Date(_n.getFullYear(),_n.getMonth()-1,21)),end:_iso(new Date(_n.getFullYear(),_n.getMonth(),20)),dIn:'',dOut:'',dKet:'Shift Pagi',rows:[]};
+    function absenGen(){const a=absen;let s,e;
+      if(a.type==='KARYAWAN'){const[y,m]=a.bulan.split('-').map(Number);s=new Date(y,m-1,1);e=new Date(y,m,0);}else{s=new Date(a.start+'T00:00');e=new Date(a.end+'T00:00');}
+      if(isNaN(s)||isNaN(e)||e<s||(e-s)/864e5>62){showToast('Periode tidak valid (maksimal 63 hari)');return;}
+      a.rows=[];for(let d=new Date(s);d<=e;d.setDate(d.getDate()+1))a.rows.push({d:new Date(d),libur:false,in:'',out:'',ket:'',lkh:'',note:'',imgIn:null,imgOut:null});renderAbsenView();}
+    function absenSet(i,k,v){absen.rows[i][k]=v;if(k==='libur')renderAbsenView();}
+    function absenApply(){absen.rows.forEach(r=>{if(r.libur)return;r.in=absen.dIn;r.out=absen.dOut;if(absen.type==='KARYAWAN')r.ket=absen.dKet;});renderAbsenView();}
+    function absenPeriode(){const a=absen;if(a.type==='KARYAWAN'){const[y,m]=a.bulan.split('-');return ABS_BLN[m-1]+' '+y;}const s=new Date(a.start+'T00:00'),e=new Date(a.end+'T00:00');return ABS_BLN[s.getMonth()]+' - '+ABS_BLN[e.getMonth()]+' '+e.getFullYear();}
+    const absenTime=v=>{if(!v)return null;const[h,m]=v.split(':').map(Number);return(h*60+m)/1440;};
+    /* gambar absen PKWT: diperkecil (maks 800px) lalu disimpan sebagai JPEG */
+    function absenImg(f){return new Promise((ok,no)=>{const u=URL.createObjectURL(f),im=new Image();im.onload=()=>{const s=Math.min(1,800/im.width),c=document.createElement('canvas');c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);ok({url:c.toDataURL('image/jpeg',0.85),w:c.width,h:c.height});};im.onerror=()=>no(new Error('Gambar tidak bisa dibaca: '+f.name));im.src=u;});}
+    async function absenPick(i,k,inp){const f=inp.files[0];if(!f)return;try{absen.rows[i][k]=await absenImg(f);renderAbsenView();}catch(e){showToast(e.message);}}
+    async function absenBulk(k,inp){const fs=[...inp.files].sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true})),rs=absen.rows.filter(r=>!r.libur);
+      if(fs.length>rs.length)showToast(fs.length+' gambar, tetapi hanya '+rs.length+' hari kerja; kelebihannya diabaikan');
+      try{for(let j=0;j<Math.min(fs.length,rs.length);j++)rs[j][k]=await absenImg(fs[j]);}catch(e){showToast(e.message);}renderAbsenView();}
+    async function absenExport(){const a=absen;if(!a.rows.length)return showToast('Buat tabel absensi dulu');if(typeof ExcelJS==='undefined')return showToast('Library ExcelJS belum termuat (cek koneksi internet)');
+      const wb=new ExcelJS.Workbook(),K=a.type==='KARYAWAN',ws=wb.addWorksheet(K?'KARYAWAN':'PKWT'),thin={style:'thin'},bd={top:thin,left:thin,bottom:thin,right:thin},ctr={horizontal:'center',vertical:'middle',wrapText:true},grey={type:'pattern',pattern:'solid',fgColor:{argb:'FFD8D8D8'}};
+      ws.properties.defaultRowHeight=18;const put=(ref,v,o={})=>{const c=ws.getCell(ref);c.value=v;c.font={name:'Calibri',size:o.sz||11,bold:!!o.b};if(o.al)c.alignment=o.al;if(o.nf)c.numFmt=o.nf;if(o.fill)c.fill=o.fill;return c;};
+      const box=(r1,c1,r2,c2)=>{for(let r=r1;r<=r2;r++)for(let c=c1;c<=c2;c++)ws.getCell(r,c).border=bd;};
+      const utc=d=>new Date(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()));
+      if(K){ws.columns=[5.5,11,12,9,9,34,35].map(w=>({width:w}));
+        ws.mergeCells('A1:G1');put('A1','DAFTAR HADIR EOS BPJS TK',{b:1,sz:14,al:ctr});ws.mergeCells('A2:G2');put('A2','PT. CYBER NETWORK INDONESIA',{b:1,sz:12,al:ctr});
+        put('A4','Nama : '+a.nama,{b:1});put('A5','Bulan : '+absenPeriode(),{b:1});
+        ['A7:A8','B7:B8','C7:C8','D7:E7','F7:F8','G7:G8'].forEach(m=>ws.mergeCells(m));
+        [['A7','No'],['B7','Hari'],['C7','Tanggal'],['D7','Jam Kerja'],['D8','Masuk'],['E8','Keluar'],['F7','Keterangan']].forEach(([r,v])=>put(r,v,{b:1,al:ctr,fill:grey}));
+        box(7,1,8,7);a.rows.forEach((r,i)=>{const n=9+i;put('A'+n,i+1,{al:ctr});put('B'+n,ABS_HARI[r.d.getDay()],{al:ctr});put('C'+n,utc(r.d),{al:ctr,nf:'dd/mm/yy'});
+          put('D'+n,r.libur?null:absenTime(r.in),{al:ctr,nf:'h:mm'});put('E'+n,r.libur?null:absenTime(r.out),{al:ctr,nf:'h:mm'});put('F'+n,r.libur?'Libur':r.ket,{al:ctr});put('G'+n,null);});
+        const L=8+a.rows.length;box(9,1,L,7);ws.mergeCells(`G${L+3}:G${L+4}`);put('G'+(L+3),'Mengetahui PIC',{b:1,al:ctr});}
+      else{ws.columns=[7.9,13.1,9,23.1,7.9,17.2,27,13.4,19.4].map(w=>({width:w}));
+        ws.mergeCells('B3:G4');put('B3','CAPTURE ABSENSI\nPT. CYBER NETWORK INDONESIA',{b:1,sz:12,al:ctr});
+        [['6','Nama',a.nama],['7','Periode ',absenPeriode()],['8','Jabatan',a.jabatan]].forEach(([r,k,v])=>{ws.mergeCells(`B${r}:C${r}`);put('B'+r,k,{b:1});put('D'+r,': '+v);});
+        put('A10','No',{b:1,al:ctr,fill:grey});ws.mergeCells('B10:C10');put('B10','Absen Masuk',{b:1,al:ctr,fill:grey});put('D10','Date',{b:1,al:ctr,fill:grey});ws.mergeCells('E10:F10');put('E10','Absen Pulang',{b:1,al:ctr,fill:grey});ws.mergeCells('G10:H10');put('G10','Laporan Kerja Harian',{b:1,al:ctr,fill:grey});put('I10','Noted',{b:1,al:ctr,fill:grey});
+        a.rows.forEach((r,i)=>{const n=11+i;ws.mergeCells(`B${n}:C${n}`);ws.mergeCells(`E${n}:F${n}`);ws.mergeCells(`G${n}:H${n}`);put('A'+n,i+1,{al:ctr,sz:10});
+          put('B'+n,r.libur?'LIBUR':absenTime(r.in),{al:ctr,nf:'h:mm',sz:10});put('D'+n,utc(r.d),{al:ctr,nf:'dd mmmm yyyy',sz:10});put('E'+n,r.libur?'LIBUR':absenTime(r.out),{al:ctr,nf:'h:mm',sz:10});
+          put('G'+n,r.libur?null:r.lkh,{sz:10,al:{vertical:'top',wrapText:true}});put('I'+n,r.note,{sz:10,al:{wrapText:true}});if(r.lkh.includes('\n'))ws.getRow(n).height=14*r.lkh.split('\n').length;
+          if(!r.libur&&(r.imgIn||r.imgOut)){ws.getRow(n).height=Math.max(72,ws.getRow(n).height||0);
+            [[r.imgIn,1,13.1,22.1],[r.imgOut,4,7.9,25.1]].forEach(([im,col,cw,tw])=>{if(!im)return;const H=88,W=Math.min(H*im.w/im.h,tw*7-10),Hh=W*im.h/im.w,off=Math.max(4,(tw*7+5-W)/2);
+              ws.addImage(wb.addImage({base64:im.url,extension:'jpeg'}),{tl:{col:col+Math.min(off,cw*7-4)/(cw*7+5),row:n-1+0.04},ext:{width:W,height:Hh}});});}});
+        const L=10+a.rows.length;box(10,1,L,9);const f=L+3;ws.mergeCells(`B${f}:D${f}`);put('B'+f,'Menyetujui',{b:1,al:ctr});ws.mergeCells(`G${f}:H${f}`);put('G'+f,'Mengetahui',{b:1,al:ctr});
+        ws.mergeCells(`B${f+1}:D${f+5}`);ws.mergeCells(`G${f+1}:H${f+5}`);ws.mergeCells(`B${f+6}:D${f+6}`);put('B'+(f+6),'Supervisor BPJSTK',{b:1,al:ctr});ws.mergeCells(`G${f+6}:H${f+6}`);put('G'+(f+6),'Manager',{b:1,al:ctr});}
+      const buf=await wb.xlsx.writeBuffer(),u=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})),l=document.createElement('a');
+      l.href=u;l.download=`Absensi_${a.type}_${(a.nama||'tanpa-nama').replace(/[^\w]+/g,'_')}_${absenPeriode().replace(/\W+/g,'_')}.xlsx`;l.click();setTimeout(()=>URL.revokeObjectURL(u),2000);}
+    function renderAbsenView(){const a=absen,e=escapeHtml,K=a.type==='KARYAWAN',I=(k,t='text',x='')=>`<input class="input-ctrl" type="${t}" value="${e(a[k])}" ${x} onchange="absen.${k}=this.value">`;
+      const ket=['Shift Pagi','Shift Siang','Shift Malam','Libur','Cuti','Sakit','Izin'];
+      const im=(i,r)=>`<td>${r.libur?'':[['imgIn','Masuk'],['imgOut','Pulang']].map(([k,l])=>`<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px"><small>${l}</small>${r[k]?`<img src="${r[k].url}" style="height:34px;border-radius:4px"><button class="btn" onclick="absenSet(${i},'${k}',null);renderAbsenView()">✕</button>`:`<input type="file" accept="image/*" onchange="absenPick(${i},'${k}',this)">`}</div>`).join('')}</td>`;
+      const rows=a.rows.map((r,i)=>{const c=(k,t='text',x='')=>`<td><input class="input-ctrl" type="${t}" value="${e(r[k])}" ${x} ${r.libur?'disabled':''} oninput="absenSet(${i},'${k}',this.value)"></td>`;
+        return`<tr${[0,6].includes(r.d.getDay())?' style="background:rgba(239,68,68,.07)"':''}><td>${i+1}</td><td>${ABS_HARI[r.d.getDay()]}</td><td style="white-space:nowrap">${_p(r.d.getDate())}/${_p(r.d.getMonth()+1)}/${r.d.getFullYear()}</td><td><input type="checkbox" ${r.libur?'checked':''} onchange="absenSet(${i},'libur',this.checked)"></td>${c('in','time')}${c('out','time')}${K?c('ket','text','list="absKet"'):c('lkh')+c('note')+im(i,r)}</tr>`;}).join('');
+      document.getElementById('mainContent').innerHTML=`<div class="panel-card"><div class="panel-header"><h2>📝 Buat Absensi Bulanan</h2></div><div class="panel-body" style="display:flex;flex-direction:column;gap:14px">
+        <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:end"><label><strong>Jenis</strong><br><select class="select-ctrl" onchange="absen.type=this.value;absenGen()"><option value="KARYAWAN" ${K?'selected':''}>Karyawan</option><option value="PKWT" ${K?'':'selected'}>PKWT</option></select></label>
+        <label><strong>Nama</strong><br>${I('nama','text','placeholder="Nama lengkap"')}</label>
+        ${K?`<label><strong>Bulan</strong><br>${I('bulan','month')}</label>`:`<label><strong>Jabatan</strong><br>${I('jabatan')}</label><label><strong>Mulai</strong><br>${I('start','date')}</label><label><strong>Sampai</strong><br>${I('end','date')}</label>`}
+        <button class="btn" onclick="absenGen()">Buat / Reset Tabel</button></div>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:end"><label><strong>Jam masuk</strong><br>${I('dIn','time')}</label><label><strong>Jam ${K?'keluar':'pulang'}</strong><br>${I('dOut','time')}</label>${K?`<label><strong>Keterangan</strong><br>${I('dKet','text','list="absKet"')}</label>`:''}
+        <button class="btn" onclick="absenApply()">Isi semua hari kerja</button><button class="btn btn-excel" onclick="absenExport()">📗 Download Excel</button></div>
+        ${K?'':`<div style="display:flex;flex-wrap:wrap;gap:16px"><label><strong>Upload banyak foto absen masuk</strong><br><input type="file" accept="image/*" multiple onchange="absenBulk('imgIn',this)"></label><label><strong>Upload banyak foto absen pulang</strong><br><input type="file" accept="image/*" multiple onchange="absenBulk('imgOut',this)"></label><small style="align-self:end">Diurutkan menurut nama file, mengisi hari kerja berurutan.</small></div>`}
+        <datalist id="absKet">${ket.map(k=>`<option value="${k}">`).join('')}</datalist>
+        <small>Centang <strong>Libur</strong> untuk hari libur. Jam diisi dari tombol di atas, lalu sesuaikan per hari bila perlu.</small>
+        <div class="rekap-table-wrap"><table class="rekap-table"><thead><tr><th>No</th><th>Hari</th><th>Tanggal</th><th>Libur</th><th>Masuk</th><th>${K?'Keluar':'Pulang'}</th>${K?'<th>Keterangan</th>':'<th>Laporan Kerja Harian</th><th>Noted</th><th>Foto Absen</th>'}</tr></thead><tbody>${rows}</tbody></table></div></div></div>`;}
+
     function render() {
       renderStats();
       renderTabs();
@@ -4143,6 +4215,8 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
         renderSlaCalculatorView();
       } else if (currentTab === 'REKAP_INSIDEN') {
         renderRekapInsidenView();
+      } else if (currentTab === 'ABSEN_BUAT') {
+        if (!absen.rows.length) absenGen(); else renderAbsenView();
       } else if (currentTab === 'ABSENSI') {
         renderAbsensiView();
       } else if (currentTab === 'KPI_VENDOR') {
