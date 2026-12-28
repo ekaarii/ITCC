@@ -1379,6 +1379,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
   <style>
     /* SLA Calculator Integrated Styles */
     @media (min-width: 1321px) {
@@ -6175,6 +6176,7 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
       const topSimMap = {};
       const auditRows = [];
       const unmatchedRows = [];
+      const grafikRows = [];
       const unsolvedCandidates = [];
       const solvedOver1Day = [];
       let maxTimestampMs = null;
@@ -6360,6 +6362,10 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
             }
           }
 
+          const gStart = slaParseTimestamp(rawAlertVal) || slaParseTimestamp(rawCreatedVal) || slaParseTimestamp(rawTimeVal);
+          const gEnd = isSolvedStatus || hasResolvedDate ? slaParseTimestamp(resolvedIdx >= 0 ? r[resolvedIdx] : '') || slaParseTimestamp(greenIdx >= 0 ? r[greenIdx] : '') : null;
+          grafikRows.push({ ...rekapTim(r, matchTxt + ' ' + rawCatLabel, mainCat), day: gStart ? _iso(gStart) : '', hours: gStart && gEnd && gEnd >= gStart ? (gEnd - gStart) / 36e5 : null });
+
           if (analysis.statusCount === 0) {
             unmatchedRows.push({
               source: sourceType,
@@ -6408,6 +6414,7 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
       rekapState.rekapCat = rekapCat;
       solvedOver1Day.sort((a, b) => b.diffMs - a.diffMs);
       rekapState.unmatchedRows = unmatchedRows;
+      rekapState.grafikRows = grafikRows;
       rekapState.auditRows = auditRows;
       rekapState.unsolvedCandidates = unsolvedCandidates;
       rekapState.solvedOver1Day = solvedOver1Day;
@@ -7384,7 +7391,7 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
       ws7['!cols'] = [{ wch: 6 }, { wch: 15 }, { wch: 24 }, { wch: 12 }, { wch: 22 }, { wch: 22 }, { wch: 26 }, { wch: 13 }, { wch: 13 }, { wch: 22 }, { wch: 24 }, { wch: 52 }];
       XLSX.utils.book_append_sheet(wb, ws7, 'Solved > 1 Hari');
 
-      XLSX.writeFile(wb, 'Rekap_Insiden_ITCC_40_Kategori.xlsx');
+      rekapSimpanExcel(wb, 'Rekap_Insiden_ITCC_40_Kategori.xlsx');
       showToast('File Excel (.xlsx) Rekap Insiden berhasil diunduh!');
     }
 
@@ -7535,6 +7542,79 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
       showToast('Dokumen Word (.doc) Rekap Insiden berhasil diunduh!');
     }
 
+    const REKAP_TIM=['ODD – Network Operation','ODD – DC/DRC System Server','ODD – Application Operation','ODD – Facility Operation','ODD – Database Management'];
+    let rekapCharts=[];
+    function rekapTim(cells,text,mainCat){
+      for(const c of cells){const m=String(c??'').match(/\bODD\b[\s\-–_]*(network|dc|system|application|facility|database)/i);
+        if(m)return{tim:{network:0,dc:1,system:1,application:2,facility:3,database:4}[m[1].toLowerCase()],dariFile:true};}
+      const tim=/database|oracle|postgres|mysql|mssql|sql server|tablespace|\bdb\b/i.test(text)?4:/\bups\b|genset|listrik|\bpac\b|suhu|temperature|humidity|cctv|facility|access door/i.test(text)?3:mainCat==='Network'?0:mainCat==='Application'?2:1;
+      return{tim,dariFile:false};}
+    function buildRekapGrafikHtml(){const d=rekapState.grafikRows||[];
+      if(!d.length)return '<p>Unggah file atau klik contoh data untuk melihat grafik.</p>';
+      const f=d.filter(x=>x.dariFile).length,data=rekapGrafikData(),tbl=a=>`<div class="rekap-table-wrap" style="margin-bottom:22px"><table class="rekap-table"><thead><tr>${a[0].map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${a.slice(1).map(r=>`<tr>${r.map((c,k)=>`<td${k?' style="text-align:center"':''}>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`,
+        fig=g=>`<figure style="margin:0 auto 26px;width:100%;max-width:940px"><div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px"><div style="position:relative;height:${g.h}px"><canvas id="${g.id}"></canvas></div></div><figcaption style="text-align:center;font-weight:700;margin-top:8px;font-family:'Times New Roman',serif">${g.judul}</figcaption></figure>`;
+      return `<p style="margin:0 0 14px">${d.length} tiket. Tim: ${f} dibaca dari file, ${d.length-f} diperkirakan dari kategori. Time elapsed dihitung dari ${d.filter(x=>x.hours!==null).length} tiket yang sudah selesai, dipisah per tim teknis.</p>${data.map(fig).join('')}
+        <h3 style="margin:6px 0 8px">Rincian tiket per tim teknis</h3>${tbl(rekapTimTabel().ringkas)}
+        <h3 style="margin:6px 0 8px">Rincian time elapsed per tim teknis (jumlah tiket per rentang)</h3>${tbl(rekapTimTabel().rentang)}`;}
+    const REKAP_TIM_PENDEK=['Network','DC/DRC','Application','Facility','Database'];
+    const rekapJam=h=>{const m=Math.round(h*60);return Math.floor(m/60)+'j '+String(m%60)+'m';};
+    const rekapRata=a=>a.length?a.reduce((s,x)=>s+x,0)/a.length:null;
+    function rekapTimStat(){const d=rekapState.grafikRows||[];
+      return REKAP_TIM_PENDEK.map((nama,i)=>{const r=d.filter(x=>x.tim===i),s=r.filter(x=>x.hours!==null),u=s.filter(x=>x.hours<24);
+        return{nama,total:r.length,selesai:s.length,bawah:u.length,avgAll:rekapRata(s.map(x=>x.hours)),avgBawah:rekapRata(u.map(x=>x.hours)),jam:s.map(x=>x.hours)};}).filter(t=>t.total>0);}
+    function rekapTimTabel(){const T=rekapTimStat(),b=[0,1,4,24,72,Infinity],lab=['< 1 jam','1–4 jam','4–24 jam','1–3 hari','> 3 hari'],f=v=>v===null?'-':rekapJam(v);
+      return{ringkas:[['Tim Teknis','Total Tiket','Selesai (ada time elapsed)','Selesai &lt; 1 hari','Rata-rata &lt; 1 hari','Rata-rata keseluruhan'],...T.map(t=>[t.nama,t.total,t.selesai,t.bawah,f(t.avgBawah),f(t.avgAll)])],
+        rentang:[['Tim Teknis',...lab,'Total'],...T.map(t=>[t.nama,...lab.map((_,k)=>t.jam.filter(x=>x>=b[k]&&x<b[k+1]).length),t.selesai])]};}
+    function rekapWilayah(){const o=[];REKAP_CATALOG.forEach(g=>{if(!/^Wilayah /.test(g.category))return;let n=0;g.items.forEach(it=>{if(!it.isRefNote)(rekapState.countsMap[it.key]||[0,0,0,0]).forEach(v=>n+=v);});
+        const nama=g.category.replace(/^Wilayah /,'').replace(/^Jateng$/,'Jawa Tengah').replace(/^Jatim$/,'Jawa Timur').replace(/^Jabar$/,'Jawa Barat');if(n>0)o.push([nama,n]);});
+      return o.sort((a,b)=>b[1]-a[1]);}
+    /* plugin: label nilai di titik/batang (mendukung 2 baris) dan bingkai plot */
+    const rekapLabelPlugin={id:'rekapLabel',afterDatasetsDraw(c){const x=c.ctx;x.save();x.font='11px Inter,Arial,sans-serif';x.fillStyle='#111827';x.textAlign='center';
+      c.data.datasets.forEach((ds,k)=>{if(!ds.etiket)return;c.getDatasetMeta(k).data.forEach((el,i)=>{const t=ds.etiket[i];if(t==null||t==='')return;const L=String(t).split('\n'),bawah=ds.posisi==='bawah';
+        x.textBaseline=bawah?'top':'bottom';L.forEach((s,n)=>x.fillText(s,el.x,bawah?el.y+9+n*13:el.y-9-(L.length-1-n)*13));});});x.restore();}};
+    const rekapFramePlugin={id:'rekapFrame',afterDraw(c){const a=c.chartArea,x=c.ctx;x.save();x.strokeStyle='#111827';x.lineWidth=1;x.strokeRect(a.left,a.top,a.right-a.left,a.bottom-a.top);x.restore();}};
+    function rekapCfg(type,labels,datasets,o={}){return(opsi,plug)=>({type,data:{labels,datasets},plugins:[...(plug||[]),rekapLabelPlugin,rekapFramePlugin],options:{maintainAspectRatio:false,color:'#111827',layout:{padding:{top:22,right:14}},...opsi,
+      plugins:{legend:{display:!!o.legend,align:'start',labels:{usePointStyle:true,boxWidth:8,color:'#111827'}},tooltip:{enabled:true}},
+      scales:{x:{grid:{display:false},border:{color:'#111827'},ticks:{color:'#111827',autoSkip:false,maxRotation:o.rot||0,minRotation:o.rot||0,font:{size:o.rot?10:12}}},
+        y:{beginAtZero:!!o.nol,suggestedMin:o.min,suggestedMax:o.max,title:{display:true,text:o.judulY,color:'#111827',font:{size:13}},grid:{color:'#e5e7eb'},border:{color:'#111827'},ticks:{color:'#111827',precision:o.bulat?0:undefined}}}}});}
+    function rekapGrafikData(){const d=rekapState.grafikRows||[];if(!d.length)return[];
+      const T=rekapTimStat(),W=rekapWilayah(),L=T.map(t=>t.nama),mx=Math.max(1,...T.map(t=>t.avgAll||0)),ok=[],jam=v=>v===null?'':rekapJam(v),NAVY='#1f4e79',HIJAU='#2e7d32';
+      if(T.length){
+        ok.push({id:'gLine',judul:'Gambar 2.3 Line Chart Rata-Rata Time Elapsed per Tim Teknis',h:380,w:720,type:'line',labels:L,label:'Rata-rata (jam)',data:T.map(t=>t.avgAll===null?null:+t.avgAll.toFixed(2)),
+          tabel:[['Tim Teknis','Selesai di bawah satu hari','Rata-rata keseluruhan'],...T.map(t=>[t.nama,jam(t.avgBawah),jam(t.avgAll)])],
+          cfg:rekapCfg('line',L,[{label:'Selesai di bawah satu hari',data:T.map(t=>t.avgBawah),etiket:T.map(t=>jam(t.avgBawah)),posisi:'bawah',borderColor:HIJAU,backgroundColor:HIJAU,pointRadius:5,tension:0},
+            {label:'Rata-rata keseluruhan',data:T.map(t=>t.avgAll),etiket:T.map(t=>jam(t.avgAll)),borderColor:NAVY,backgroundColor:NAVY,pointRadius:5,tension:0}],{legend:true,judulY:'Jam',min:-mx*.1,max:mx*1.15})});
+        ok.push({id:'gBar',judul:'Gambar 2.4 Bar Chart Rata-Rata Keseluruhan dan Jumlah Tiket per Tim Teknis',h:380,w:720,type:'bar',labels:L,label:'Rata-rata keseluruhan (jam)',data:T.map(t=>t.avgAll===null?0:+t.avgAll.toFixed(2)),
+          tabel:[['Tim Teknis','Rata-rata keseluruhan','Jumlah tiket'],...T.map(t=>[t.nama,jam(t.avgAll),t.total])],
+          cfg:rekapCfg('bar',L,[{label:'Rata-rata keseluruhan',data:T.map(t=>t.avgAll||0),etiket:T.map(t=>jam(t.avgAll||0)+'\n'+t.total+' tiket'),backgroundColor:NAVY,borderWidth:0,barPercentage:.85,categoryPercentage:.85}],{nol:true,max:mx*1.18,judulY:'Jam (rata-rata keseluruhan)'})});}
+      if(W.length)ok.push({id:'gWil',judul:'Gambar 3.1 Grafik Kejadian per Wilayah',h:340,w:720,type:'bar',labels:W.map(x=>x[0]),label:'Jumlah kejadian',data:W.map(x=>x[1]),
+        tabel:[['Wilayah','Jumlah kejadian'],...W],
+        cfg:rekapCfg('bar',W.map(x=>x[0]),[{label:'Jumlah kejadian',data:W.map(x=>x[1]),etiket:W.map(x=>x[1]),backgroundColor:NAVY,borderWidth:0,barPercentage:.85,categoryPercentage:.85}],{nol:true,bulat:true,max:Math.ceil(W[0][1]*1.12),judulY:'Jumlah kejadian',rot:35})});
+      return ok;}
+    function rekapChart(cv,g,opsi={},plugins=[]){if(g.cfg)return new Chart(cv,g.cfg(opsi,plugins));return new Chart(cv,{type:g.type,data:{labels:g.labels,datasets:[{label:g.label,data:g.data,backgroundColor:g.warna,borderColor:g.warna,tension:.3}]},options:{maintainAspectRatio:false,indexAxis:g.axis||'x',plugins:{legend:{display:false}},scales:{[g.axis==='y'?'x':'y']:{beginAtZero:true,ticks:{precision:0}}},...opsi},plugins});}
+    function rekapDrawCharts(){rekapCharts.forEach(c=>c.destroy());rekapCharts=[];
+      const data=rekapGrafikData();if(!data.length)return;
+      if(!window.Chart)return showToast('Library grafik belum termuat (cek koneksi internet)');
+      Chart.defaults.color=getComputedStyle(document.body).color;
+      data.forEach(g=>rekapCharts.push(rekapChart(document.getElementById(g.id),g)));}
+    async function rekapSimpanExcel(wb,nama){const data=rekapGrafikData();
+      if(!data.length||!window.Chart||!window.ExcelJS){XLSX.writeFile(wb,nama);return showToast('Excel diunduh tanpa grafik');}
+      try{const x=new ExcelJS.Workbook();await x.xlsx.load(XLSX.write(wb,{bookType:'xlsx',type:'array'}));
+        const ws=x.addWorksheet('Grafik');ws.getColumn(1).width=40;ws.getColumn(2).width=16;
+        ws.getCell('A1').value='Grafik Rekap Insiden';ws.getCell('A1').font={bold:true,size:14};
+        const f=rekapState.grafikRows.filter(q=>q.dariFile).length;
+        ws.getCell('A2').value=`Tim teknis: ${f} tiket dibaca dari file, ${rekapState.grafikRows.length-f} diperkirakan dari kategori.`;
+        const putih={id:'putih',beforeDraw:c=>{c.ctx.save();c.ctx.fillStyle='#fff';c.ctx.fillRect(0,0,c.width,c.height);c.ctx.restore();}};
+        let baris=4;
+        for(const g of data){ws.getCell(baris,1).value=g.judul;ws.getCell(baris,1).font={bold:true};
+          (g.tabel||[['Keterangan',g.label],...g.labels.map((l,i)=>[g.axis==='y'?REKAP_TIM[i]:l,g.data[i]])]).forEach((v,i)=>v.forEach((isi,j)=>{const c=ws.getCell(baris+1+i,1+j);c.value=isi;c.border={top:{style:'thin'},left:{style:'thin'},bottom:{style:'thin'},right:{style:'thin'}};if(!i)c.font={bold:true};}));
+          const box=document.createElement('div'),cv=document.createElement('canvas');box.style.cssText=`position:fixed;left:-9999px;top:0;width:${g.w||720}px;height:${g.h||320}px`;cv.width=g.w||720;cv.height=g.h||320;box.append(cv);document.body.append(box);
+          Chart.defaults.color='#111827';const c=rekapChart(cv,g,{responsive:false,animation:false,devicePixelRatio:2},[putih]);
+          ws.addImage(x.addImage({base64:cv.toDataURL('image/png'),extension:'png'}),{tl:{col:3,row:baris-1},ext:{width:g.w||720,height:g.h||320}});c.destroy();box.remove();
+          baris+=Math.max(Math.ceil((g.h||320)/20)+3,(g.tabel||g.labels).length+4);}
+        const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([await x.xlsx.writeBuffer()]));a.download=nama;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+      }catch(err){XLSX.writeFile(wb,nama);showToast('Grafik gagal dimasukkan: '+err.message);}}
+
     function renderRekapInsidenView() {
       const totalProcessed = rekapState.auditRows.length;
       const mappedCount = rekapState.auditRows.filter(r => r.statusCount >= 1).length;
@@ -7577,6 +7657,8 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
             </table>
           </div>
         `;
+      } else if (rekapState.subTab === 'tab-grafik') {
+        activeTabContent = buildRekapGrafikHtml();
       } else if (rekapState.subTab === 'tab-top5') {
         activeTabContent = buildRekapTop5Html();
       } else if (rekapState.subTab === 'tab-kategori') {
@@ -7664,6 +7746,7 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
           <div class="panel-card">
             <div class="panel-header">
               <div class="rekap-subtabs">
+                <button type="button" class="rekap-subtab-btn ${rekapState.subTab === 'tab-grafik' ? 'active' : ''}" onclick="setRekapSubTab('tab-grafik')">📈 Grafik</button>
                 <button type="button" class="rekap-subtab-btn ${rekapState.subTab === 'tab-gabungan' ? 'active' : ''}" onclick="setRekapSubTab('tab-gabungan')">
                   1. Total Gabungan (40 Kategori)
                 </button>
@@ -7695,6 +7778,7 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
       `;
 
       document.getElementById('mainContent').innerHTML = html;
+      if (rekapState.subTab === 'tab-grafik') rekapDrawCharts();
     }
   </script>
 <script>
