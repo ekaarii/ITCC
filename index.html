@@ -6569,10 +6569,14 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
     }
 
     function buildRekapTop5Html() {
+      const G=rekapTop5Grafik(),fg=k=>{const g=G.find(x=>x.kunci===k);return g?rekapFig(g):'';};
       return `
         ${buildRekapTop5Section('1. Top 5 Insiden Gabungan (ITCC Events + Simfoni)', rekapState.top5.gabungan)}
+        ${fg('gabungan')}
         ${buildRekapTop5Section('2. Top 5 Insiden — ITCC Events', rekapState.top5.event)}
+        ${fg('event')}
         ${buildRekapTop5Section('3. Top 5 Insiden — Simfoni', rekapState.top5.simfoni)}
+        ${fg('simfoni')}
       `;
     }
 
@@ -7553,7 +7557,7 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
       if(!d.length)return '<p>Unggah file atau klik contoh data untuk melihat grafik.</p>';
       const f=d.filter(x=>x.dariFile).length,data=rekapGrafikData(),tbl=a=>`<div class="rekap-table-wrap" style="margin-bottom:22px"><table class="rekap-table"><thead><tr>${a[0].map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${a.slice(1).map(r=>`<tr>${r.map((c,k)=>`<td${k?' style="text-align:center"':''}>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`,
         fig=g=>`<figure style="margin:0 auto 26px;width:100%;max-width:940px"><div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px"><div style="position:relative;height:${g.h}px"><canvas id="${g.id}"></canvas></div></div><figcaption style="text-align:center;font-weight:700;margin-top:8px;font-family:'Times New Roman',serif">${g.judul}</figcaption></figure>`;
-      return `<p style="margin:0 0 14px">${d.length} tiket. Tim: ${f} dibaca dari file, ${d.length-f} diperkirakan dari kategori. Time elapsed dihitung dari ${d.filter(x=>x.hours!==null).length} tiket yang sudah selesai, dipisah per tim teknis.</p>${data.map(fig).join('')}
+      return `<p style="margin:0 0 14px">${d.length} tiket. Tim: ${f} dibaca dari file, ${d.length-f} diperkirakan dari kategori. Time elapsed dihitung dari ${d.filter(x=>x.hours!==null).length} tiket yang sudah selesai, dipisah per tim teknis.</p>${data.filter(g=>!g.top5).map(fig).join('')}
         <h3 style="margin:6px 0 8px">Rincian tiket per tim teknis</h3>${tbl(rekapTimTabel().ringkas)}
         <h3 style="margin:6px 0 8px">Rincian time elapsed per tim teknis (jumlah tiket per rentang)</h3>${tbl(rekapTimTabel().rentang)}`;}
     const REKAP_TIM_PENDEK=['Network','DC/DRC','Application','Facility','Database'];
@@ -7570,13 +7574,25 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
       return o.sort((a,b)=>b[1]-a[1]);}
     /* plugin: label nilai di titik/batang (mendukung 2 baris) dan bingkai plot */
     const rekapLabelPlugin={id:'rekapLabel',afterDatasetsDraw(c){const x=c.ctx;x.save();x.font='11px Inter,Arial,sans-serif';x.fillStyle='#111827';x.textAlign='center';
-      c.data.datasets.forEach((ds,k)=>{if(!ds.etiket)return;c.getDatasetMeta(k).data.forEach((el,i)=>{const t=ds.etiket[i];if(t==null||t==='')return;const L=String(t).split('\n'),bawah=ds.posisi==='bawah';
+      c.data.datasets.forEach((ds,k)=>{if(!ds.etiket)return;c.getDatasetMeta(k).data.forEach((el,i)=>{const t=ds.etiket[i];if(t==null||t==='')return;if(ds.posisi==='kanan'){x.textAlign='left';x.textBaseline='middle';x.font='bold 12px Inter,Arial,sans-serif';x.fillText(String(t),el.x+7,el.y);x.textAlign='center';x.font='11px Inter,Arial,sans-serif';return;}const L=String(t).split('\n'),bawah=ds.posisi==='bawah';
         x.textBaseline=bawah?'top':'bottom';L.forEach((s,n)=>x.fillText(s,el.x,bawah?el.y+9+n*13:el.y-9-(L.length-1-n)*13));});});x.restore();}};
     const rekapFramePlugin={id:'rekapFrame',afterDraw(c){const a=c.chartArea,x=c.ctx;x.save();x.strokeStyle='#111827';x.lineWidth=1;x.strokeRect(a.left,a.top,a.right-a.left,a.bottom-a.top);x.restore();}};
     function rekapCfg(type,labels,datasets,o={}){return(opsi,plug)=>({type,data:{labels,datasets},plugins:[...(plug||[]),rekapLabelPlugin,rekapFramePlugin],options:{maintainAspectRatio:false,color:'#111827',layout:{padding:{top:22,right:14}},...opsi,
       plugins:{legend:{display:!!o.legend,align:'start',labels:{usePointStyle:true,boxWidth:8,color:'#111827'}},tooltip:{enabled:true}},
       scales:{x:{grid:{display:false},border:{color:'#111827'},ticks:{color:'#111827',autoSkip:false,maxRotation:o.rot||0,minRotation:o.rot||0,font:{size:o.rot?10:12}}},
         y:{beginAtZero:!!o.nol,suggestedMin:o.min,suggestedMax:o.max,title:{display:true,text:o.judulY,color:'#111827',font:{size:13}},grid:{color:'#e5e7eb'},border:{color:'#111827'},ticks:{color:'#111827',precision:o.bulat?0:undefined}}}}});}
+    const REKAP_NAVY='#1f4e79';
+    function rekapBungkus(s,n=38){const w=String(s).split(/\s+/),r=[];let c='';w.forEach(k=>{if((c+' '+k).trim().length>n&&c){r.push(c);c=k;}else c=(c+' '+k).trim();});if(c)r.push(c);return r.length>3?[...r.slice(0,2),r[2].slice(0,n-1)+'…']:r;}
+    function rekapCfgH(labels,data,o={}){return(opsi,plug)=>({type:'bar',data:{labels,datasets:[{label:'Jumlah insiden',data,etiket:data,posisi:'kanan',backgroundColor:REKAP_NAVY,borderWidth:0,barPercentage:.7,categoryPercentage:.85}]},plugins:[...(plug||[]),rekapLabelPlugin,rekapFramePlugin],
+      options:{maintainAspectRatio:false,indexAxis:'y',color:'#111827',layout:{padding:{right:36,top:8}},...opsi,plugins:{legend:{display:false}},
+        scales:{x:{beginAtZero:true,max:Math.ceil(Math.max(...data)*1.18),title:{display:true,text:'Jumlah insiden',color:'#111827',font:{size:13}},grid:{color:'#e5e7eb'},border:{color:'#111827'},ticks:{color:'#111827',precision:0}},
+          y:{grid:{display:false},border:{color:'#111827'},ticks:{color:'#111827',autoSkip:false,font:{size:11.5}}}}}});}
+    function rekapTop5Grafik(){const S=[['gabungan','Gambar 3.2 Grafik Top 5 Insiden Gabungan (ITCC Events dan Simfoni)'],['event','Gambar 3.3 Grafik Top 5 Insiden ITCC Events'],['simfoni','Gambar 3.4 Grafik Top 5 Insiden Simfoni']];
+      return S.map(([k,j],i)=>{const l=rekapState.top5[k]||[];if(!l.length)return null;
+        return{id:'gTop'+(i+1),kunci:k,top5:true,judul:j,h:Math.max(250,l.length*62+70),w:720,type:'bar',axis:'y',labels:l.map(x=>x.name),label:'Jumlah insiden',data:l.map(x=>x.count),
+          tabel:[['Rank','Nama Monitor / Kategori','Jumlah Insiden'],...l.map((x,n)=>[n+1,x.name,x.count])],
+          cfg:rekapCfgH(l.map(x=>rekapBungkus(x.name)),l.map(x=>x.count))};}).filter(Boolean);}
+    function rekapFig(g){return `<figure style="margin:0 auto 18px;width:100%;max-width:940px"><div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px"><div style="position:relative;height:${g.h}px"><canvas id="${g.id}"></canvas></div></div><figcaption style="text-align:center;font-weight:700;margin-top:8px;font-family:'Times New Roman',serif">${g.judul}</figcaption></figure>`;}
     function rekapGrafikData(){const d=rekapState.grafikRows||[];if(!d.length)return[];
       const T=rekapTimStat(),W=rekapWilayah(),L=T.map(t=>t.nama),mx=Math.max(1,...T.map(t=>t.avgAll||0)),ok=[],jam=v=>v===null?'':rekapJam(v),NAVY='#1f4e79',HIJAU='#2e7d32';
       if(T.length){
@@ -7590,13 +7606,13 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
       if(W.length)ok.push({id:'gWil',judul:'Gambar 3.1 Grafik Kejadian per Wilayah',h:340,w:720,type:'bar',labels:W.map(x=>x[0]),label:'Jumlah kejadian',data:W.map(x=>x[1]),
         tabel:[['Wilayah','Jumlah kejadian'],...W],
         cfg:rekapCfg('bar',W.map(x=>x[0]),[{label:'Jumlah kejadian',data:W.map(x=>x[1]),etiket:W.map(x=>x[1]),backgroundColor:NAVY,borderWidth:0,barPercentage:.85,categoryPercentage:.85}],{nol:true,bulat:true,max:Math.ceil(W[0][1]*1.12),judulY:'Jumlah kejadian',rot:35})});
-      return ok;}
+      return ok.concat(rekapTop5Grafik());}
     function rekapChart(cv,g,opsi={},plugins=[]){if(g.cfg)return new Chart(cv,g.cfg(opsi,plugins));return new Chart(cv,{type:g.type,data:{labels:g.labels,datasets:[{label:g.label,data:g.data,backgroundColor:g.warna,borderColor:g.warna,tension:.3}]},options:{maintainAspectRatio:false,indexAxis:g.axis||'x',plugins:{legend:{display:false}},scales:{[g.axis==='y'?'x':'y']:{beginAtZero:true,ticks:{precision:0}}},...opsi},plugins});}
     function rekapDrawCharts(){rekapCharts.forEach(c=>c.destroy());rekapCharts=[];
       const data=rekapGrafikData();if(!data.length)return;
       if(!window.Chart)return showToast('Library grafik belum termuat (cek koneksi internet)');
       Chart.defaults.color=getComputedStyle(document.body).color;
-      data.forEach(g=>rekapCharts.push(rekapChart(document.getElementById(g.id),g)));}
+      data.forEach(g=>{const cv=document.getElementById(g.id);if(cv)rekapCharts.push(rekapChart(cv,g));});}
     async function rekapSimpanExcel(wb,nama){const data=rekapGrafikData();
       if(!data.length||!window.Chart||!window.ExcelJS){XLSX.writeFile(wb,nama);return showToast('Excel diunduh tanpa grafik');}
       try{const x=new ExcelJS.Workbook();await x.xlsx.load(XLSX.write(wb,{bookType:'xlsx',type:'array'}));
@@ -7778,7 +7794,7 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
       `;
 
       document.getElementById('mainContent').innerHTML = html;
-      if (rekapState.subTab === 'tab-grafik') rekapDrawCharts();
+      if (rekapState.subTab === 'tab-grafik' || rekapState.subTab === 'tab-top5') rekapDrawCharts();
     }
   </script>
 <script>
