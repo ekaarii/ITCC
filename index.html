@@ -7613,23 +7613,81 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
       if(!window.Chart)return showToast('Library grafik belum termuat (cek koneksi internet)');
       Chart.defaults.color=getComputedStyle(document.body).color;
       data.forEach(g=>{const cv=document.getElementById(g.id);if(cv)rekapCharts.push(rekapChart(cv,g));});}
-    async function rekapSimpanExcel(wb,nama){const data=rekapGrafikData();
-      if(!data.length||!window.Chart||!window.ExcelJS){XLSX.writeFile(wb,nama);return showToast('Excel diunduh tanpa grafik');}
+    /* ===== Format Excel profesional (ExcelJS) ===== */
+    const XL={navy:'FF1F4E79',navy2:'FFDCE6F1',zebra:'FFF5F8FC',line:'FFBFC9D9',muted:'FF6B7280',merah:'FFFDE8E8',kuning:'FFFFF4D6',hijau:'FFE6F4EA'};
+    const xlBorder={top:{style:'thin',color:{argb:XL.line}},left:{style:'thin',color:{argb:XL.line}},bottom:{style:'thin',color:{argb:XL.line}},right:{style:'thin',color:{argb:XL.line}}};
+    const xlFill=c=>({type:'pattern',pattern:'solid',fgColor:{argb:c}});
+    function xlHeader(ws,r,n){const row=ws.getRow(r);row.height=30;for(let c=1;c<=n;c++){const k=row.getCell(c);k.font={name:'Calibri',size:10,bold:true,color:{argb:'FFFFFFFF'}};k.fill=xlFill(XL.navy);k.alignment={horizontal:'center',vertical:'middle',wrapText:true};k.border=xlBorder;}}
+    function xlStyleWorkbook(x){
+      const sumber=String(rekapState.fileStatusText||'').replace(/^Dimuat:\s*/,''),cetak=new Date().toLocaleString('id-ID',{timeZone:'Asia/Jakarta',day:'2-digit',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).replace('.',':')+' WIB';
+      const judul={'Total Gabungan':'Rekap Total Gabungan (40 Kategori)','Top 5 Insiden':'Top 5 Insiden','Rekap Kategori':'Rekap Kategori Utama','Lainnya':'Tiket Kategori Lainnya (Tidak Terpetakan)','Audit Hitungan':'Audit Hitungan Monitor','Belum Solved > 1 Hari':'Tiket Belum Solved Lebih dari 1 Hari','Solved > 1 Hari':'Tiket Solved Lebih dari 1 Hari'};
+      const warna={'Total Gabungan':'FF1F4E79','Top 5 Insiden':'FF2E7D32','Rekap Kategori':'FF0891B2','Lainnya':'FFD97706','Audit Hitungan':'FF7C3AED','Belum Solved > 1 Hari':'FFDC2626','Solved > 1 Hari':'FF16A34A'};
+      x.creator='Portal Monitoring ITCC';x.title='Rekapitulasi Insiden ITCC';x.created=new Date();
+      x.eachSheet(ws=>{const n=ws.columnCount,nama=ws.name,mulai=nama==='Top 5 Insiden'?4:5;
+        ws.spliceRows(1,0,['REKAPITULASI INSIDEN ITCC — '+(judul[nama]||nama).toUpperCase()],['Sumber data: '+sumber+'   |   Dicetak: '+cetak],[]);
+        [1,2].forEach(r=>ws.mergeCells(r,1,r,Math.max(n,3)));
+        const t=ws.getCell(1,1);t.font={name:'Calibri',size:14,bold:true,color:{argb:XL.navy}};t.alignment={vertical:'middle'};ws.getRow(1).height=26;
+        const s=ws.getCell(2,1);s.font={name:'Calibri',size:9,italic:true,color:{argb:XL.muted}};
+        for(let c=1;c<=Math.max(n,3);c++)ws.getCell(3,c).border={top:{style:'medium',color:{argb:warna[nama]||XL.navy}}};
+        ws.properties.tabColor={argb:warna[nama]||XL.navy};
+        const last=ws.rowCount,hdr=ws.getRow(4),tinggi=nama==='Top 5 Insiden'?0:1;
+        for(let r=4;r<=last;r++)ws.getRow(r).eachCell({includeEmpty:true},(k,c)=>{if(c<=n){k.font={name:'Calibri',size:10,bold:k.font&&k.font.bold,color:k.font&&k.font.color};k.alignment={vertical:'middle',...(k.alignment||{})};}});
+        if(nama==='Total Gabungan'){xlHeader(ws,4,n);let z=0;
+          for(let r=5;r<=last;r++){const a=ws.getCell(r,1).value,b=ws.getCell(r,2).value,c3=ws.getCell(r,3).value,row=ws.getRow(r);
+            const num=()=>{for(let c=3;c<=n;c++){const k=row.getCell(c);k.alignment={horizontal:'center',vertical:'middle'};k.numFmt='#,##0';}};
+            if(typeof a==='string'&&a.startsWith('TOTAL SELURUH')){ws.mergeCells(r,1,r,2);row.height=24;for(let c=1;c<=n;c++){const k=row.getCell(c);k.fill=xlFill(XL.navy);k.font={name:'Calibri',size:11,bold:true,color:{argb:'FFFFFFFF'}};k.border=xlBorder;}num();}
+            else if(typeof a==='string'&&a.startsWith('Subtotal')){ws.mergeCells(r,1,r,2);row.height=20;for(let c=1;c<=n;c++){const k=row.getCell(c);k.fill=xlFill('FFEAF1FA');k.font={name:'Calibri',size:10,bold:true,color:{argb:XL.navy}};k.border=xlBorder;}ws.getCell(r,1).alignment={horizontal:'right',vertical:'middle'};num();}
+            else if(typeof a==='string'&&!b&&(c3===''||c3==null)){ws.mergeCells(r,1,r,n);row.height=22;const k=ws.getCell(r,1);k.fill=xlFill(XL.navy2);k.font={name:'Calibri',size:11,bold:true,color:{argb:XL.navy}};k.alignment={vertical:'middle',indent:1};for(let c=1;c<=n;c++)row.getCell(c).border=xlBorder;z=0;}
+            else{z++;for(let c=1;c<=n;c++){const k=row.getCell(c);k.border=xlBorder;if(z%2===0)k.fill=xlFill(XL.zebra);}ws.getCell(r,1).alignment={horizontal:'center',vertical:'middle'};num();ws.getCell(r,n).font={name:'Calibri',size:10,bold:true};
+              if(c3===''||c3==null){for(let c=1;c<=n;c++)row.getCell(c).font={name:'Calibri',size:9,italic:true,color:{argb:XL.muted}};}}}
+          ws.views=[{state:'frozen',ySplit:4,showGridLines:false}];}
+        else if(nama==='Top 5 Insiden'){let z=0;
+          for(let r=4;r<=last;r++){const a=ws.getCell(r,1).value,row=ws.getRow(r);
+            if(typeof a==='string'&&a.startsWith('TOP 5')){ws.mergeCells(r,1,r,n);row.height=24;const k=ws.getCell(r,1);k.fill=xlFill(XL.navy2);k.font={name:'Calibri',size:11.5,bold:true,color:{argb:XL.navy}};k.alignment={vertical:'middle',indent:1};for(let c=1;c<=n;c++)row.getCell(c).border=xlBorder;z=0;}
+            else if(a==='Rank'){xlHeader(ws,r,n);}
+            else if(typeof a==='number'){z++;for(let c=1;c<=n;c++){const k=row.getCell(c);k.border=xlBorder;if(z%2===0)k.fill=xlFill(XL.zebra);}row.height=20;ws.getCell(r,1).alignment={horizontal:'center',vertical:'middle'};ws.getCell(r,1).font={name:'Calibri',size:10,bold:true};ws.getCell(r,3).alignment={horizontal:'center',vertical:'middle'};ws.getCell(r,3).font={name:'Calibri',size:11,bold:true,color:{argb:XL.navy}};ws.getCell(r,2).alignment={vertical:'middle',wrapText:true};}}
+          ws.views=[{showGridLines:false}];}
+        else if(nama==='Rekap Kategori'){xlHeader(ws,4,n);ws.getRow(4).height=34;for(let r=5;r<=last;r++){const row=ws.getRow(r);row.height=22;for(let c=1;c<=n;c++){const k=row.getCell(c);k.border=xlBorder;if(c>1)k.alignment={horizontal:'center',vertical:'middle'};if(r%2===0)k.fill=xlFill(XL.zebra);}ws.getCell(r,1).font={name:'Calibri',size:10,bold:true};}
+          const tr=last+1,row=ws.getRow(tr);row.height=24;row.getCell(1).value='TOTAL';for(let c=2;c<=n;c++){const L=String.fromCharCode(64+c);row.getCell(c).value={formula:`SUM(${L}5:${L}${last})`,result:undefined};}
+          for(let c=1;c<=n;c++){const k=row.getCell(c);k.fill=xlFill(XL.navy);k.font={name:'Calibri',size:11,bold:true,color:{argb:'FFFFFFFF'}};k.border=xlBorder;if(c>1)k.alignment={horizontal:'center',vertical:'middle'};}
+          ws.views=[{state:'frozen',ySplit:4,showGridLines:false}];}
+        else{ // daftar tiket: Lainnya, Audit, Belum Solved, Solved
+          xlHeader(ws,4,n);const head=[];hdr.eachCell({includeEmpty:true},(k,c)=>head[c]=String(k.value||''));
+          const tengah=/^(No|Hitungan|Total Jam|Total Hari|Periode Minggu|Sumber File|Status|Waktu|ID Tiket)/,desimal=/^Total (Jam|Hari)$/;
+          if(last<5){ws.mergeCells(5,1,5,n);const k=ws.getCell(5,1);k.value='Tidak ada data.';k.font={name:'Calibri',size:10,italic:true,color:{argb:XL.muted}};k.alignment={horizontal:'center',vertical:'middle'};k.border=xlBorder;ws.getRow(5).height=26;}
+          else for(let r=5;r<=last;r++){const row=ws.getRow(r),avg=String(ws.getCell(r,6).value||'').startsWith('RATA-RATA');
+            for(let c=1;c<=n;c++){const k=row.getCell(c),w=(ws.getColumn(c).width||10);k.border=xlBorder;if(r%2===0)k.fill=xlFill(XL.zebra);
+              k.alignment={vertical:'top',wrapText:w>=40,horizontal:tengah.test(head[c]||'')?'center':'left'};if(desimal.test(head[c]||''))k.numFmt='0.00';}
+            if(head[8]==='Hitungan'||head.includes('Hitungan')){const c=head.indexOf('Hitungan'),v=ws.getCell(r,c).value,k=ws.getCell(r,c);if(v===0){k.fill=xlFill(XL.merah);k.font={name:'Calibri',size:10,bold:true,color:{argb:'FFB42318'}};}else if(v>=2){k.fill=xlFill(XL.kuning);k.font={name:'Calibri',size:10,bold:true,color:{argb:'FF92400E'}};}else{k.font={name:'Calibri',size:10,color:{argb:'FF067647'}};}}
+            if(avg){row.height=24;for(let c=1;c<=n;c++){const k=row.getCell(c);k.fill=xlFill(XL.navy2);k.font={name:'Calibri',size:10.5,bold:true,color:{argb:XL.navy}};k.alignment={vertical:'middle',horizontal:'center',wrapText:true};}}}
+          if(last>=5)ws.autoFilter={from:{row:4,column:1},to:{row:4,column:n}};
+          ws.views=[{state:'frozen',ySplit:4,showGridLines:false}];}
+        ws.pageSetup={orientation:'landscape',paperSize:9,fitToPage:true,fitToWidth:1,fitToHeight:0,margins:{left:.4,right:.4,top:.6,bottom:.6,header:.3,footer:.3},horizontalCentered:true,...(nama==='Top 5 Insiden'?{}:{printTitlesRow:'4:4'})};
+        ws.headerFooter={oddFooter:'&L&8Rekapitulasi Insiden ITCC&C&8'+nama.replace(/&/g,'&&')+'&R&8Halaman &P dari &N'};
+      });}
+    async function rekapSimpanExcel(wb,nama){
+      if(!window.ExcelJS){XLSX.writeFile(wb,nama);return showToast('Excel diunduh tanpa format (library ExcelJS belum termuat)');}
+      const data=rekapGrafikData(),grafik=data.length&&window.Chart;
       try{const x=new ExcelJS.Workbook();await x.xlsx.load(XLSX.write(wb,{bookType:'xlsx',type:'array'}));
-        const ws=x.addWorksheet('Grafik');ws.getColumn(1).width=40;ws.getColumn(2).width=16;
-        ws.getCell('A1').value='Grafik Rekap Insiden';ws.getCell('A1').font={bold:true,size:14};
-        const f=rekapState.grafikRows.filter(q=>q.dariFile).length;
-        ws.getCell('A2').value=`Tim teknis: ${f} tiket dibaca dari file, ${rekapState.grafikRows.length-f} diperkirakan dari kategori.`;
-        const putih={id:'putih',beforeDraw:c=>{c.ctx.save();c.ctx.fillStyle='#fff';c.ctx.fillRect(0,0,c.width,c.height);c.ctx.restore();}};
-        let baris=4;
-        for(const g of data){ws.getCell(baris,1).value=g.judul;ws.getCell(baris,1).font={bold:true};
-          (g.tabel||[['Keterangan',g.label],...g.labels.map((l,i)=>[g.axis==='y'?REKAP_TIM[i]:l,g.data[i]])]).forEach((v,i)=>v.forEach((isi,j)=>{const c=ws.getCell(baris+1+i,1+j);c.value=isi;c.border={top:{style:'thin'},left:{style:'thin'},bottom:{style:'thin'},right:{style:'thin'}};if(!i)c.font={bold:true};}));
-          const box=document.createElement('div'),cv=document.createElement('canvas');box.style.cssText=`position:fixed;left:-9999px;top:0;width:${g.w||720}px;height:${g.h||320}px`;cv.width=g.w||720;cv.height=g.h||320;box.append(cv);document.body.append(box);
-          Chart.defaults.color='#111827';const c=rekapChart(cv,g,{responsive:false,animation:false,devicePixelRatio:2},[putih]);
-          ws.addImage(x.addImage({base64:cv.toDataURL('image/png'),extension:'png'}),{tl:{col:3,row:baris-1},ext:{width:g.w||720,height:g.h||320}});c.destroy();box.remove();
-          baris+=Math.max(Math.ceil((g.h||320)/20)+3,(g.tabel||g.labels).length+4);}
+        xlStyleWorkbook(x);
+        if(grafik){
+          const ws=x.addWorksheet('Grafik',{views:[{showGridLines:false}],properties:{tabColor:{argb:'FF0891B2'}}});[34,40,18].forEach((w,i)=>ws.getColumn(i+1).width=w);
+          ws.mergeCells('A1:C1');ws.getCell('A1').value='REKAPITULASI INSIDEN ITCC — GRAFIK';ws.getCell('A1').font={name:'Calibri',size:14,bold:true,color:{argb:XL.navy}};ws.getRow(1).height=26;
+          const f=rekapState.grafikRows.filter(q=>q.dariFile).length;ws.mergeCells('A2:C2');
+          ws.getCell('A2').value=`Tim teknis: ${f} tiket dibaca dari file, ${rekapState.grafikRows.length-f} diperkirakan dari kategori.`;ws.getCell('A2').font={name:'Calibri',size:9,italic:true,color:{argb:XL.muted}};
+          for(let c=1;c<=3;c++)ws.getCell(3,c).border={top:{style:'medium',color:{argb:'FF0891B2'}}};
+          const putih={id:'putih',beforeDraw:c=>{c.ctx.save();c.ctx.fillStyle='#fff';c.ctx.fillRect(0,0,c.width,c.height);c.ctx.restore();}};
+          let baris=5;
+          for(const g of data){const tab=(g.tabel||[['Keterangan',g.label],...g.labels.map((l,i)=>[g.axis==='y'?REKAP_TIM[i]:l,g.data[i]])]),w=Math.max(...tab.map(r=>r.length));
+            ws.mergeCells(baris,1,baris,3);const jt=ws.getCell(baris,1);jt.value=g.judul;jt.font={name:'Calibri',size:11,bold:true,color:{argb:XL.navy}};jt.fill=xlFill(XL.navy2);jt.alignment={vertical:'middle',indent:1};ws.getRow(baris).height=22;
+            tab.forEach((v,i)=>{const row=ws.getRow(baris+1+i);v.forEach((isi,j)=>{const c=row.getCell(1+j);c.value=isi;c.border=xlBorder;c.font={name:'Calibri',size:10,bold:!i};c.alignment={vertical:'middle',wrapText:true,horizontal:j&&typeof isi!=='string'||(j&&i)?'center':(i?'left':'center')};if(!i){c.fill=xlFill(XL.navy);c.font={name:'Calibri',size:10,bold:true,color:{argb:'FFFFFFFF'}};c.alignment={horizontal:'center',vertical:'middle',wrapText:true};}else if(i%2===0)c.fill=xlFill(XL.zebra);});row.height=i?20:26;});
+            const box=document.createElement('div'),cv=document.createElement('canvas');box.style.cssText=`position:fixed;left:-9999px;top:0;width:${g.w||720}px;height:${g.h||320}px`;cv.width=g.w||720;cv.height=g.h||320;box.append(cv);document.body.append(box);
+            Chart.defaults.color='#111827';const c=rekapChart(cv,g,{responsive:false,animation:false,devicePixelRatio:2},[putih]);
+            ws.addImage(x.addImage({base64:cv.toDataURL('image/png'),extension:'png'}),{tl:{col:3.15,row:baris-1},ext:{width:g.w||720,height:g.h||320}});c.destroy();box.remove();
+            baris+=Math.max(Math.ceil((g.h||320)/20)+3,tab.length+4);}
+          ws.pageSetup={orientation:'landscape',paperSize:9,fitToPage:true,fitToWidth:1,fitToHeight:0};}
         const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([await x.xlsx.writeBuffer()]));a.download=nama;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
-      }catch(err){XLSX.writeFile(wb,nama);showToast('Grafik gagal dimasukkan: '+err.message);}}
+      }catch(err){XLSX.writeFile(wb,nama);showToast('Format Excel gagal diterapkan: '+err.message);}}
 
     function renderRekapInsidenView() {
       const totalProcessed = rekapState.auditRows.length;
