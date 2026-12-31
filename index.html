@@ -3587,7 +3587,7 @@ Berikut Report live site preview dengan rincian sebagai berikut :`
         {
           key: 'KPI_VENDOR',
           label: 'KPI SLA Vendor',
-          value: '🎯 Target 95%',
+          value: '🎯 Target 98%',
           sub: 'Reporting ≤4m & Response ≤13m per Bulan',
           badge: 'CSV → XLSX',
           badgeClass: 'badge-RESOLVED'
@@ -4309,7 +4309,7 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
       const ok=['Met','Missed','Carry over'];
       const rows=all.map(r=>kpiEval(r,kpiState.month)).filter(r=>ok.includes(r.rep)||ok.includes(r.res)||r.periode==='Periode ini').sort((a,b)=>(a.A||a.B||0)-(b.A||b.B||0));
       kpiState.res={rows,months};}
-    function kpiTally(rows,f){const met=rows.filter(r=>r[f]==='Met').length,miss=rows.filter(r=>r[f]==='Missed').length,n=met+miss;return{n,met,miss,pct:n?(Math.floor(met/n*10000+1e-9)/100).toFixed(2)+'%':'-',status:!n?'-':met/n>=0.95?'Comply':'Not Comply'};}
+    function kpiTally(rows,f){const met=rows.filter(r=>r[f]==='Met').length,miss=rows.filter(r=>r[f]==='Missed').length,n=met+miss;return{n,met,miss,pct:n?(Math.floor(met/n*10000+1e-9)/100).toFixed(2)+'%':'-',status:!n?'-':met/n>=0.98?'Comply':'Not Comply'};}
     const kpiDur=m=>{if(m===null)return'';const t=Math.round(Math.abs(m)*60);return(m<0?'-':'')+Math.floor(t/3600)+':'+String(Math.floor(t/60)%60).padStart(2,'0')+':'+String(t%60).padStart(2,'0');};
     const kpiDt=d=>d?d.toLocaleString('id-ID'):'';
     const kpiFail=r=>[r.rep==='Missed'?'Reporting':'',r.res==='Missed'?'Response':''].filter(Boolean).join(' + ');
@@ -4334,7 +4334,7 @@ ${body}`, 'Subject & Isi laporan berhasil disalin!');
       let out='';if(kpiState.res){const t=kpiTables(),missed=kpiState.res.rows.filter(kpiFail);kpiState.missed=missed;
         const inp=(k,l)=>`<input class="input-ctrl" placeholder="${l}" value="${e(kpiState.meta[k])}" onchange="kpiState.meta.${k}=this.value;kpiSave()">`;
         out=`<div style="display:flex;flex-wrap:wrap;gap:8px">${inp('vendor','Nama vendor')}${inp('by','Disusun oleh')}${inp('date','Tanggal laporan')}<button class="btn btn-excel" onclick="kpiExport()">📗 Download Excel</button></div>
-        <h3>Ringkasan Compliance (target 95%)</h3>${table(t.sum)}<h3>Rincian per Jalur</h3>${table(t.path)}
+        <h3>Ringkasan Compliance (target 98%)</h3>${table(t.sum)}<h3>Rincian per Jalur</h3>${table(t.path)}
         <h3>Tidak Met (${missed.length})${missed.length>200?' · 200 pertama, lengkapnya di Excel':''}</h3>
         <div class="rekap-table-wrap"><table class="rekap-table"><thead><tr><th>Event / Incident</th><th>KPI</th><th>1 Log</th><th>Response</th><th>Penyebab</th><th>Tindakan perbaikan</th></tr></thead><tbody>${missed.slice(0,200).map((r,i)=>{const n=kpiState.notes[r.eventId||r.incidentNo]||[];return`<tr><td>${e(r.eventId||r.incidentNo)}<br><small>${e(r.asset)}</small></td><td>${kpiFail(r)}</td><td>${kpiDur(r.log)}</td><td>${kpiDur(r.resp)}</td>${[0,1].map(j=>`<td><input class="input-ctrl" value="${e(n[j]||'')}" onchange="kpiNote(${i},${j},this.value)"></td>`).join('')}</tr>`;}).join('')}</tbody></table></div>`;}
       document.getElementById('mainContent').innerHTML=`<div class="panel-card"><div class="panel-header"><h2>🎯 Perhitungan KPI SLA Vendor</h2></div><div class="panel-body" style="display:flex;flex-direction:column;gap:14px">
